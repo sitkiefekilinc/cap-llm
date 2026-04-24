@@ -1,0 +1,42 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run on Emulator",
+      "type": "shell",
+      "command": "./gradlew assembleDebug && C:/Users/sekbl/AppData/Local/Android/Sdk/platform-tools/adb.exe -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk && C:/Users/sekbl/AppData/Local/Android/Sdk/platform-tools/adb.exe -s emulator-5554 shell am start -n com.google.mediapipe.examples.llminference/.activities.MainActivity",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Install & Launch (no build)",
+      "type": "shell",
+      "command": "C:/Users/sekbl/AppData/Local/Android/Sdk/platform-tools/adb.exe -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk && C:/Users/sekbl/AppData/Local/Android/Sdk/platform-tools/adb.exe -s emulator-5554 shell am start -n com.google.mediapipe.examples.llminference/.activities.MainActivity",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "View Logcat",
+      "type": "shell",
+      "command": "C:/Users/sekbl/AppData/Local/Android/Sdk/platform-tools/adb.exe -s emulator-5554 logcat -s AndroidRuntime:E com.google.mediapipe.examples.llminference:V",
+      "presentation": {
+        "reveal": "always",
+        "panel": "new",
+        "clear": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}
