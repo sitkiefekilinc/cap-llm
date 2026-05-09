@@ -7,11 +7,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.google.mediapipe.examples.llminference.ui.theme.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -161,17 +165,39 @@ class MainActivity : ComponentActivity() {
     fun AppBar() {
         Column(modifier = Modifier.fillMaxWidth()) {
             TopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.primary,
+                    containerColor = DarkSurface,
+                    titleContentColor = TextPrimary,
                 ),
             )
-            Box(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
+            // Gradient accent line
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(listOf(TealDark, TealPrimary, TealLight))
+                    )
+            )
+            // Disclaimer
+            Box(modifier = Modifier
+                .fillMaxWidth()
+                .background(DarkCard)
+            ) {
                 Text(
                     text = stringResource(R.string.disclaimer),
                     textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
                     modifier = Modifier.fillMaxWidth().padding(8.dp)
                 )
             }

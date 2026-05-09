@@ -2,15 +2,21 @@ package com.google.mediapipe.examples.llminference.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.google.mediapipe.examples.llminference.ui.theme.*
 import com.google.mediapipe.examples.llminference.R
 import com.google.mediapipe.examples.llminference.activities.LoginActivity
 import com.google.mediapipe.examples.llminference.data.SecureStorage
@@ -179,35 +185,107 @@ private suspend fun deleteDownloadedFile(context: Context) {
 
 @Composable
 fun DownloadIndicator(progress: Int, onCancel: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkNavy),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = "Downloading Model: $progress%",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        CircularProgressIndicator(progress = { progress / 100f })
-        Button(onClick = onCancel, modifier = Modifier.padding(top = 8.dp)) {
-            Text("Cancel")
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    progress = { progress / 100f },
+                    modifier = Modifier.size(80.dp),
+                    color = TealPrimary,
+                    trackColor = DarkCard,
+                    strokeWidth = 6.dp
+                )
+                Text(
+                    text = "$progress%",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TealPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = "Downloading Model",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Please keep the app open",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+            Spacer(Modifier.height(28.dp))
+            // Progress bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(DarkCard)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress / 100f)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(Brush.horizontalGradient(listOf(TealDark, TealPrimary)))
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            OutlinedButton(
+                onClick = onCancel,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ErrorRed),
+                border = androidx.compose.foundation.BorderStroke(1.dp, ErrorRed.copy(alpha = 0.5f))
+            ) {
+                Text("Cancel Download", fontWeight = FontWeight.Medium)
+            }
         }
     }
 }
 
 @Composable
 fun LoadingIndicator() {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkNavy),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = stringResource(R.string.loading_model),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier
-                .padding(bottom = 8.dp)
-        )
-        CircularProgressIndicator()
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(60.dp),
+                color = TealPrimary,
+                trackColor = DarkCard,
+                strokeWidth = 5.dp
+            )
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = stringResource(R.string.loading_model),
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Initializing AI engine...",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary
+            )
+        }
     }
 }
 
@@ -216,19 +294,51 @@ fun ErrorMessage(
     errorMessage: String,
     onGoBack: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier.fillMaxSize()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkNavy),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = errorMessage,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(16.dp)
-        )
-        Button(onClick = onGoBack, modifier = Modifier.padding(top = 16.dp)) {
-            Text("Go Back")
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(32.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(ErrorRed.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("!", style = MaterialTheme.typography.headlineLarge, color = ErrorRed, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                text = "Something went wrong",
+                style = MaterialTheme.typography.titleLarge,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = errorMessage,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(Modifier.height(28.dp))
+            Button(
+                onClick = onGoBack,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = TealPrimary,
+                    contentColor = DarkNavy
+                )
+            ) {
+                Text("Go Back", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

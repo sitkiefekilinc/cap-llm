@@ -191,6 +191,19 @@ data class Model(
             topP = 0.95f,
             runtime = Runtime.LITERT_LM
         )
+        val QWEN3_4B = Model(
+            name = "QWEN3_4B",
+            path = "/data/local/tmp/qwen3_4b_channelwise_int8_float32kv.litertlm",
+            url = "https://huggingface.co/litert-community/Qwen3-4B/resolve/main/qwen3_4b_channelwise_int8_float32kv.litertlm",
+            licenseUrl = "https://huggingface.co/litert-community/Qwen3-4B",
+            needsAuth = false,
+            preferredBackend = null,
+            thinking = false,
+            temperature = 0.7f,
+            topK = 40,
+            topP = 0.95f,
+            runtime = Runtime.LITERT_LM
+        )
 
         val entries: List<Model> = listOf(
             GEMMA3_1B_IT_CPU,
@@ -206,7 +219,8 @@ data class Model(
             SMOLLM_135M_INSTRUCT,
             TINYLLAMA_1_1B_CHAT_V1_0,
             GEMMA_4_E2B_IT,
-            GEMMA_4_E4B_IT
+            GEMMA_4_E4B_IT,
+            QWEN3_4B
         )
     }
 }

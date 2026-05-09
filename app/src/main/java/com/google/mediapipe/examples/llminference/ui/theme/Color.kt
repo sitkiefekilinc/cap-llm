@@ -2,10 +2,22 @@ package com.google.mediapipe.examples.llminference.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+// Backgrounds
+val DarkNavy = Color(0xFF0A0F1E)
+val DarkSurface = Color(0xFF111827)
+val DarkCard = Color(0xFF1A2332)
+val DarkBorder = Color(0xFF2D3748)
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+// Primary accent — teal/green
+val TealPrimary = Color(0xFF00D4A1)
+val TealDark = Color(0xFF00A878)
+val TealLight = Color(0xFF4ECDC4)
+val GreenAccent = Color(0xFF4ADE80)
+
+// Text
+val TextPrimary = Color(0xFFFFFFFF)
+val TextSecondary = Color(0xFF8892A4)
+val TextMuted = Color(0xFF4A5568)
+
+// Status
+val ErrorRed = Color(0xFFFF6B6B)
