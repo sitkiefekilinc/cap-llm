@@ -28,6 +28,7 @@ import com.google.mediapipe.examples.llminference.data.PromptResultStore
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.ModelDownloadManager
+import com.google.mediapipe.examples.llminference.ui.components.CapLlmsLogo
 
 @Composable
 internal fun SelectionRoute(
@@ -47,6 +48,25 @@ internal fun SelectionRoute(
         modifier = Modifier.fillMaxSize().padding(16.dp)
     ) {
         item {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CapLlmsLogo(size = 120.dp)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "CAP-LLMs",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = "Comparative Analysis of Private LLMs",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -54,7 +74,8 @@ internal fun SelectionRoute(
             ) {
                 Text(
                     text = "Model Seç",
-                    style = MaterialTheme.typography.headlineSmall
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
                 TextButton(onClick = onNavigateToApiKey) {
                     Text("⚙ API Anahtarı", fontSize = 12.sp)
