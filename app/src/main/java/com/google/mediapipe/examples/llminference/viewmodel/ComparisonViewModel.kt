@@ -20,6 +20,10 @@ import kotlinx.coroutines.withTimeout
 
 sealed class ComparisonState {
     object Idle : ComparisonState()
+    /** Initial gate: user picks fresh full run vs reusing whatever per-model
+     *  results are already cached. [cachedModelNames] lists which models have
+     *  data persisted from a previous run. */
+    data class Choice(val cachedModelNames: List<String>) : ComparisonState()
     data class RunningModel(
         val modelName: String,
         val modelIndex: Int,
@@ -40,9 +44,22 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
     val models = Model.entries
     private val apiService = ClaudeApiService()
 
-    fun startComparison() {
+    /** Called once by the screen on entry. Switches to the Choice state. */
+    fun prepare() {
+        if (_state.value is ComparisonState.Idle) {
+            val cached = models.filter { AnalysisHistoryStore.has(context, it.name) }
+                .map { it.name }
+            _state.value = ComparisonState.Choice(cached)
+        }
+    }
+
+    fun runFresh() {
         viewModelScope.launch {
-            if (_state.value !is ComparisonState.Idle) return@launch
+            val prompts = Prompts.items(context)
+            if (prompts.isEmpty()) {
+                _state.value = ComparisonState.Error("Prompt dataset'leri yüklenemedi")
+                return@launch
+            }
 
             val allResults = mutableMapOf<String, List<PromptResult>>()
 
@@ -52,7 +69,7 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                     modelIndex = modelIndex,
                     totalModels = models.size,
                     promptsDone = 0,
-                    totalPrompts = Prompts.items.size
+                    totalPrompts = prompts.size
                 )
 
                 val promptResults = mutableListOf<PromptResult>()
@@ -65,13 +82,13 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                         InferenceModel.resetInstance(context)
                     }
 
-                    Prompts.items.forEachIndexed { promptIndex, promptItem ->
+                    prompts.forEachIndexed { promptIndex, promptItem ->
                         _state.value = ComparisonState.RunningModel(
                             modelName = model.name,
                             modelIndex = modelIndex,
                             totalModels = models.size,
                             promptsDone = promptIndex + 1,
-                            totalPrompts = Prompts.items.size
+                            totalPrompts = prompts.size
                         )
                         try {
                             val needsReset = promptItem.type == "standalone" || promptItem.chainPos == 1
@@ -86,7 +103,12 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                         } catch (_: Throwable) { /* skip failed prompt */ }
                     }
 
-                    if (promptResults.isNotEmpty()) allResults[model.name] = promptResults
+                    if (promptResults.isNotEmpty()) {
+                        allResults[model.name] = promptResults
+                        withContext(Dispatchers.IO) {
+                            AnalysisHistoryStore.save(context, model.name, promptResults)
+                        }
+                    }
 
                 } catch (_: Throwable) {
                     // skip model
@@ -104,22 +126,41 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                 return@launch
             }
 
-            _state.value = ComparisonState.SendingToApi
+            allResults.forEach { (name, res) -> PromptResultStore.results[name] = res }
+            sendToJudge(allResults)
+        }
+    }
 
-            val apiKey = ApiKeyManager.getApiKey(context)
-            if (apiKey.isBlank()) {
-                _state.value = ComparisonState.Error("API anahtarı eksik. Ayarlardan ekleyin.")
+    fun useCached() {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                models.mapNotNull { model ->
+                    AnalysisHistoryStore.load(context, model.name)?.takeIf { it.isNotEmpty() }
+                        ?.let { model.name to it }
+                }.toMap()
+            }
+            if (loaded.isEmpty()) {
+                _state.value = ComparisonState.Error("Daha önce analiz işlemi gerçekleştirilmedi")
                 return@launch
             }
+            loaded.forEach { (name, res) -> PromptResultStore.results[name] = res }
+            sendToJudge(loaded)
+        }
+    }
 
-            try {
-                allResults.forEach { (name, res) -> PromptResultStore.results[name] = res }
-                val result = apiService.analyze(apiKey, allResults)
-                AnalysisResultStore.result = result
-                _state.value = ComparisonState.Done(result)
-            } catch (e: Exception) {
-                _state.value = ComparisonState.Error("API hatası: ${e.localizedMessage ?: "Bilinmeyen hata"}")
-            }
+    private suspend fun sendToJudge(results: Map<String, List<PromptResult>>) {
+        _state.value = ComparisonState.SendingToApi
+        val apiKey = ApiKeyManager.getApiKey(context)
+        if (apiKey.isBlank()) {
+            _state.value = ComparisonState.Error("API anahtarı eksik. Ayarlardan ekleyin.")
+            return
+        }
+        try {
+            val result = apiService.analyze(apiKey, results)
+            AnalysisResultStore.result = result
+            _state.value = ComparisonState.Done(result)
+        } catch (e: Exception) {
+            _state.value = ComparisonState.Error("API hatası: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
     }
 
@@ -128,6 +169,7 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
     companion object {
         fun getFactory(context: Context) = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                @Suppress("UNCHECKED_CAST")
                 return ComparisonViewModel(context.applicationContext) as T
             }
         }

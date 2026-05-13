@@ -5,9 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.google.mediapipe.examples.llminference.data.ApiKeyManager
 import com.google.mediapipe.examples.llminference.data.EvaluationResult
-import com.google.mediapipe.examples.llminference.logic.InferenceModel
-import com.google.mediapipe.examples.llminference.logic.JudgeModel
+import com.google.mediapipe.examples.llminference.network.JudgeApiService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -37,6 +37,8 @@ class EvaluationViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error = _error.asStateFlow()
 
+    private val judgeApi = JudgeApiService()
+
     fun startEvaluation() {
         if (items.isEmpty() || _isEvaluating.value) return
 
@@ -45,27 +47,20 @@ class EvaluationViewModel(
             _error.value = null
             _results.value = emptyList()
 
-            if (!JudgeModel.modelExists(context)) {
-                _error.value = "Yargıç model bulunamadı.\nLütfen model seçim ekranından Gemma3-1B-IT modelini indirin."
+            val apiKey = ApiKeyManager.getApiKey(context)
+            if (apiKey.isBlank()) {
+                _error.value = "Gemini API anahtarı eksik. Ayarlardan ekleyin."
                 _isEvaluating.value = false
                 return@launch
             }
 
-            // Free RAM: close the currently loaded inference model (test is already done).
-            try { InferenceModel.getInstance(context).close() } catch (_: Exception) {}
-
             try {
-                val judgeModel = JudgeModel.getInstance(context)
-
                 items.forEachIndexed { index, (prompt, answer) ->
                     _currentProgress.value = index.toFloat() / items.size
-                    val result = judgeModel.evaluate(prompt, answer, index)
+                    val result = judgeApi.evaluate(apiKey, prompt, answer, index)
                     _results.update { it + result }
-                    // Reset session context between evaluations to avoid token overflow.
-                    judgeModel.resetSession()
                 }
                 _currentProgress.value = 1f
-
             } catch (e: Exception) {
                 _error.value = "Değerlendirme hatası: ${e.message}"
             } finally {
@@ -77,6 +72,7 @@ class EvaluationViewModel(
     companion object {
         fun getFactory(context: Context) = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                @Suppress("UNCHECKED_CAST")
                 return EvaluationViewModel(
                     context.applicationContext,
                     EvaluationQueue.sourceModelName,

@@ -25,7 +25,10 @@ private val CHART_COLORS = listOf(
 )
 
 @Composable
-fun AnalysisResultScreen(onBack: () -> Unit) {
+fun AnalysisResultScreen(
+    onBack: () -> Unit,
+    onOpenDialogueChat: (String) -> Unit = {}
+) {
     val result = AnalysisResultStore.result
 
     if (result == null) {
@@ -85,7 +88,12 @@ fun AnalysisResultScreen(onBack: () -> Unit) {
 
         // Model kartları
         result.models.forEach { model ->
-            item { ModelAnalysisCard(model = model) }
+            item {
+                ModelAnalysisCard(
+                    model = model,
+                    onOpenDialogueChat = { onOpenDialogueChat(model.name) }
+                )
+            }
         }
 
         // Bulgular
@@ -178,7 +186,11 @@ private fun AnalysisBarChart(chart: ChartData, barColor: Color) {
 }
 
 @Composable
-private fun ModelAnalysisCard(model: ModelAnalysis) {
+private fun ModelAnalysisCard(
+    model: ModelAnalysis,
+    onOpenDialogueChat: () -> Unit
+) {
+    val hasDialogues = PromptResultStore.results[model.name]?.isNotEmpty() == true
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -252,6 +264,16 @@ private fun ModelAnalysisCard(model: ModelAnalysis) {
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+            }
+
+            if (hasDialogues) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onOpenDialogueChat,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("💬  Diyaloğu sohbet olarak göster", fontSize = 12.sp)
                 }
             }
         }

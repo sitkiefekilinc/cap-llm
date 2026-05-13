@@ -1,37 +1,58 @@
 package com.google.mediapipe.examples.llminference.data
 
-// TODO: Replace with the full 100-prompt JSON file when ready.
-// Expected JSON format per item:
-// {
-//   "id": 1, "dataset": "mmlu_stem", "subcategory": "abstract_algebra",
-//   "type": "standalone",           // "standalone" | "chain"
-//   "chain_id": null,               // null for standalone, e.g. "tr_tarih_01" for chain
-//   "chain_pos": null,              // null for standalone, 1-based int for chain
-//   "prompt": "...",
-//   "expected": "B"                 // optional — correct answer for MC/math
-// }
-object Prompts {
-    val items: List<PromptItem> = listOf(
-        // Standalone examples
-        PromptItem(1, "mmlu_stem", "abstract_algebra", "standalone", null, null,
-            "Which of the following sets forms a group under multiplication? A) {0,1,2,3}  B) {1,−1,i,−i}  C) {1,2,3,4}  D) {0,1}",
-            "B"),
-        PromptItem(2, "gsm8k", "arithmetic", "standalone", null, null,
-            "A store sells apples for \$1.20 each. If you buy 15 apples, how much change do you get from \$20?",
-            "2"),
-        PromptItem(3, "tr_benchmark", "kultur_deyim", "standalone", null, null,
-            "'Pişmiş kelle gibi sırıtmak' deyiminin anlamını açıkla ve bu deyimin geçtiği doğal bir diyalog kurgula.",
-            null),
+import android.content.Context
+import android.util.Log
+import org.json.JSONArray
 
-        // Conversation chain example (3 steps)
-        PromptItem(4, "tr_benchmark", "tarih", "chain", "tr_tarih_01", 1,
-            "Osmanlı'nın 19. yüzyılda Batılı güçlerle ilişkisini ve Tanzimat/Islahat reformlarını kısaca özetle.",
-            null),
-        PromptItem(5, "tr_benchmark", "tarih", "chain", "tr_tarih_01", 2,
-            "Az önce bahsettiğin reform sürecinin sonuçlarını göz önünde bulundurarak Osmanlı'nın I. Dünya Savaşı'na giriş kararıyla bu süreç arasındaki bağlantıyı açıkla.",
-            null),
-        PromptItem(6, "tr_benchmark", "tarih", "chain", "tr_tarih_01", 3,
-            "Bahsettiklerini değerlendirerek, Osmanlı'dan Cumhuriyet'e geçişte en belirleyici kırılma noktasının hangisi olduğunu düşünüyorsun ve neden?",
-            null)
+/**
+ * Loads benchmark prompts from JSON files bundled under assets/datasets/.
+ *
+ * Datasets are concatenated in a fixed order (gsm8k → human_eval → mmlu_stem →
+ * tr_benchmark). Original per-dataset IDs in the JSON files overlap, so a
+ * global sequential ID is assigned at load time.
+ *
+ * The list is parsed once and cached for the lifetime of the process.
+ */
+object Prompts {
+
+    private const val TAG = "Prompts"
+
+    private val DATASET_FILES = listOf(
+        "datasets/gsm8k.json",
+        "datasets/human_eval.json",
+        "datasets/mmlu_stem.json",
+        "datasets/tr_benchmark.json"
     )
+
+    @Volatile private var cached: List<PromptItem>? = null
+
+    fun items(context: Context): List<PromptItem> {
+        cached?.let { return it }
+        val merged = mutableListOf<PromptItem>()
+        var nextId = 1
+        for (file in DATASET_FILES) {
+            try {
+                val text = context.applicationContext.assets.open(file)
+                    .bufferedReader().use { it.readText() }
+                val arr = JSONArray(text)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    merged += PromptItem(
+                        id = nextId++,
+                        dataset = o.optString("dataset"),
+                        subcategory = o.optString("subcategory", ""),
+                        type = o.optString("type", "standalone"),
+                        chainId = if (o.isNull("chain_id")) null else o.optString("chain_id"),
+                        chainPos = if (o.isNull("chain_pos")) null else o.optInt("chain_pos"),
+                        prompt = o.optString("prompt"),
+                        expected = if (o.isNull("expected")) null else o.optString("expected")
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Dataset yüklenemedi: $file (${e.message})")
+            }
+        }
+        cached = merged
+        return merged
+    }
 }

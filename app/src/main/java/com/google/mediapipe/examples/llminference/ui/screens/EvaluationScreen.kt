@@ -47,7 +47,7 @@ fun EvaluationScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "Yargıç: Gemma 3n  •  Model: ${viewModel.sourceModelName}",
+                "Yargıç: Gemini 3.1 Flash Lite  •  Model: ${viewModel.sourceModelName}",
                 fontSize = 12.sp,
                 color = Color.Gray
             )

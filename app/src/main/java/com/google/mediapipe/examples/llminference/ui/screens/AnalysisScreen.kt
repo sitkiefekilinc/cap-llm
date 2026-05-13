@@ -23,9 +23,7 @@ fun AnalysisScreen(
     val state by viewModel.state.collectAsState()
 
     LaunchedEffect(Unit) {
-        if (viewModel.state.value is AnalysisState.Idle) {
-            viewModel.startAnalysis(InferenceModel.model)
-        }
+        viewModel.prepare(InferenceModel.model)
     }
 
     LaunchedEffect(state) {
@@ -49,6 +47,13 @@ fun AnalysisScreen(
 
         item {
             when (val s = state) {
+                is AnalysisState.Choice -> ChoicePanel(
+                    hasCached = s.hasCached,
+                    onRunFresh = { viewModel.runFresh() },
+                    onUseCached = { viewModel.useCached() },
+                    onBack = onBack
+                )
+
                 is AnalysisState.RunningPrompts -> {
                     val progress = if (s.total > 0) s.current.toFloat() / s.total else 0f
                     Column(
@@ -109,5 +114,47 @@ fun AnalysisScreen(
                 AnalysisState.Idle -> {}
             }
         }
+    }
+}
+
+@Composable
+private fun ChoicePanel(
+    hasCached: Boolean,
+    onRunFresh: () -> Unit,
+    onUseCached: () -> Unit,
+    onBack: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            "Analiz yöntemi seç",
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            "Prompt'ları baştan çalıştırabilir veya bu modelin son kaydedilmiş sonuçlarını Gemini'ye gönderebilirsin.",
+            fontSize = 12.sp,
+            color = Color.Gray
+        )
+        Spacer(Modifier.height(4.dp))
+
+        Button(
+            onClick = onRunFresh,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Prompt'ları tekrar çalıştır") }
+
+        OutlinedButton(
+            onClick = onUseCached,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (hasCached) "Önceki sonuçları kullan"
+                else "Önceki sonuçları kullan (kayıt yok)"
+            )
+        }
+
+        TextButton(onClick = onBack) { Text("Geri") }
     }
 }

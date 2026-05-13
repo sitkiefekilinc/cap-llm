@@ -7,6 +7,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -21,6 +22,10 @@ fun ComparisonScreen(
     onResultReady: () -> Unit
 ) {
     val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val totalPrompts = remember { Prompts.items(context).size }
+
+    LaunchedEffect(Unit) { viewModel.prepare() }
 
     LaunchedEffect(state) {
         if (state is ComparisonState.Done) onResultReady()
@@ -38,7 +43,7 @@ fun ComparisonScreen(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "${viewModel.models.size} model  ×  ${Prompts.items.size} prompt",
+                "${viewModel.models.size} model  ×  $totalPrompts prompt",
                 color = Color.Gray,
                 fontSize = 13.sp
             )
@@ -48,6 +53,12 @@ fun ComparisonScreen(
         item {
             when (val s = state) {
                 ComparisonState.Idle -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                is ComparisonState.Choice -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -59,15 +70,36 @@ fun ComparisonScreen(
                                 Text("Sıra ile çalışacak modeller:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                 Spacer(Modifier.height(4.dp))
                                 viewModel.models.forEachIndexed { i, model ->
-                                    Text("${i + 1}. ${model.name}", fontSize = 12.sp)
+                                    val cached = s.cachedModelNames.contains(model.name)
+                                    Text(
+                                        "${i + 1}. ${model.name}" + if (cached) "  • kayıtlı" else "",
+                                        fontSize = 12.sp,
+                                        color = if (cached) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                    )
                                 }
                             }
                         }
+                        Text(
+                            "Yeni çalıştırırsan modeller sırayla tüm prompt'ları çalıştıracak. Kayıtlıları kullanırsan yalnızca daha önce kaydedilmiş model sonuçları Gemini'ye gönderilir.",
+                            fontSize = 11.sp,
+                            color = Color.Gray
+                        )
                         Button(
-                            onClick = { viewModel.startComparison() },
+                            onClick = { viewModel.runFresh() },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Karşılaştırmayı Başlat")
+                            Text("Prompt'ları tekrar çalıştır")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.useCached() },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (s.cachedModelNames.isNotEmpty())
+                                    "Önceki sonuçları kullan (${s.cachedModelNames.size} model)"
+                                else
+                                    "Önceki sonuçları kullan (kayıt yok)"
+                            )
                         }
                     }
                 }
@@ -113,7 +145,7 @@ fun ComparisonScreen(
                     ) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(12.dp))
-                        Text("Claude Opus'a gönderiliyor…", fontWeight = FontWeight.Medium)
+                        Text("Gemini'ye gönderiliyor…", fontWeight = FontWeight.Medium)
                         Text(
                             "Karşılaştırmalı analiz yapılıyor",
                             fontSize = 12.sp,

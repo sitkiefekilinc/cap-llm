@@ -1,7 +1,5 @@
 package com.google.mediapipe.examples.llminference.ui.screens
 
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,28 +10,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.mediapipe.examples.llminference.R
-import com.google.mediapipe.examples.llminference.activities.LoginActivity
-import com.google.mediapipe.examples.llminference.data.SecureStorage
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
-import com.google.mediapipe.examples.llminference.logic.Model
+import com.google.mediapipe.examples.llminference.logic.ModelDownloadManager
 import com.google.mediapipe.examples.llminference.logic.ModelLoadFailException
 import com.google.mediapipe.examples.llminference.logic.ModelSessionCreateFailException
-import kotlinx.coroutines.*
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-
-private class MissingAccessTokenException :
-    Exception("Please try again after sign in")
-
-private class UnauthorizedAccessException :
-    Exception("Access denied. Please try again and grant the necessary permissions.")
-
-private class MissingUrlException(message: String) :
-    Exception(message)
-
-private const val UNAUTHORIZED_CODE = 401
 
 @Composable
 internal fun LoadingRoute(
@@ -41,156 +24,103 @@ internal fun LoadingRoute(
     onGoBack: () -> Unit = {}
 ) {
     val context = LocalContext.current.applicationContext
-    var errorMessage by remember { mutableStateOf("") }
+    val model = InferenceModel.model
 
-    var progress by remember { mutableStateOf(0) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var job: Job? by remember { mutableStateOf(null) }
-    val client = remember { OkHttpClient() }
+    val states by ModelDownloadManager.states.collectAsState()
+    val downloadState = states[model.name] ?: ModelDownloadManager.State.Idle
 
-    if (errorMessage != "") {
-        ErrorMessage(errorMessage, onGoBack)
-    } else if (isDownloading) {
-        DownloadIndicator(progress) {
-            job?.cancel()
-            isDownloading = false
-
-            CoroutineScope(Dispatchers.Main).launch {
-                deleteDownloadedFile(context)
-                withContext(Dispatchers.Main) {
-                    errorMessage = "Download Cancelled"
-                }
-            }
-        }
-    } else {
-        LoadingIndicator()
+    var engineError by remember(model.name) { mutableStateOf<String?>(null) }
+    var isLoadingEngine by remember(model.name) { mutableStateOf(false) }
+    var shouldLoadEngine by remember(model.name) {
+        mutableStateOf(InferenceModel.modelExists(context))
     }
 
-    LaunchedEffect(Unit) {
-        job = launch(Dispatchers.IO) {
-            try {
-                if (!InferenceModel.modelExists(context)) {
-                    if (InferenceModel.model.url.isEmpty()) {
-                        throw MissingUrlException("Please manually copy the model to ${InferenceModel.model.path}")
-                    }
-                    isDownloading = true
-                    downloadModel(context, InferenceModel.model, client) { newProgress ->
-                        progress = newProgress
-                    }
-                }
-
-                InferenceModel.resetInstance(context)
-                // Notify the UI that the model has finished loading
-                withContext(Dispatchers.Main) {
-                    onModelLoaded()
-                }
-            } catch (e: MissingAccessTokenException) {
-                errorMessage = e.localizedMessage ?: "Unknown Error"
-            } catch (e: MissingUrlException) {
-                errorMessage = e.localizedMessage ?: "Unknown Error"
-            } catch (e: UnauthorizedAccessException) {
-                errorMessage = e.localizedMessage ?: "Unknown Error"
-            } catch (e: ModelSessionCreateFailException) {
-                errorMessage = e.localizedMessage ?: "Unknown Error"
-            } catch (e: ModelLoadFailException) {
-                errorMessage = e.localizedMessage ?: "Unknown Error"
-                // Remove invalid model file
-                CoroutineScope(Dispatchers.Main).launch {
-                    deleteDownloadedFile(context)
-                }
-            } catch (e: Throwable) {
-                val error = e.localizedMessage ?: "Unknown Error"
-                errorMessage =
-                    "${error}, please manually copy the model to ${InferenceModel.model.path}"
-            } finally {
-                isDownloading = false
-            }
-        }
-    }
-}
-
-private fun downloadModel(
-    context: Context,
-    model: Model,
-    client: OkHttpClient,
-    onProgressUpdate: (Int) -> Unit
-) {
-    val requestBuilder = Request.Builder().url(model.url)
-
-    if (model.needsAuth) {
-        val accessToken = SecureStorage.getToken(context)
-        if (accessToken.isNullOrEmpty()) {
-            // Trigger LoginActivity if no access token is found
-            val intent = Intent(context, LoginActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-            context.startActivity(intent)
-
-            throw MissingAccessTokenException()
-        } else {
-            requestBuilder.addHeader("Authorization", "Bearer $accessToken")
+    // Kick off a download when the model is missing and nothing is in flight.
+    LaunchedEffect(model.name) {
+        if (!InferenceModel.modelExists(context) &&
+            ModelDownloadManager.stateFor(model.name) !is ModelDownloadManager.State.InProgress
+        ) {
+            ModelDownloadManager.startDownload(context, model)
         }
     }
 
-    val outputFile = File(InferenceModel.modelPathFromUrl(context))
-    val response = client.newCall(requestBuilder.build()).execute()
-    if (!response.isSuccessful) {
-        if (response.code == UNAUTHORIZED_CODE) {
-            val accessToken = SecureStorage.getToken(context)
-            if (!accessToken.isNullOrEmpty()) {
-                // Remove invalid or expired token
-                SecureStorage.removeToken(context)
-            }
-            throw UnauthorizedAccessException()
-        }
-        throw Exception("Download failed: ${response.code}")
-    }
-
-    response.body?.byteStream()?.use { inputStream ->
-        FileOutputStream(outputFile).use { outputStream ->
-            val buffer = ByteArray(4096)
-            var bytesRead: Int
-            var totalBytesRead = 0L
-            val contentLength = response.body?.contentLength() ?: -1
-
-            while (inputStream.read(buffer).also { bytesRead = it } != -1) {
-                outputStream.write(buffer, 0, bytesRead)
-                totalBytesRead += bytesRead
-                val progress = if (contentLength > 0) {
-                    (totalBytesRead * 100 / contentLength).toInt()
-                } else {
-                    -1
-                }
-                onProgressUpdate(progress)
-            }
-            outputStream.flush()
+    // Observe the manager; flip the "load engine" flag once the file is ready.
+    LaunchedEffect(downloadState) {
+        if (downloadState is ModelDownloadManager.State.Success) {
+            ModelDownloadManager.clearState(model.name)
+            shouldLoadEngine = true
         }
     }
-}
 
-private suspend fun deleteDownloadedFile(context: Context) {
-    withContext(Dispatchers.IO) {
-        val outputFile = File(InferenceModel.modelPathFromUrl(context))
-        if (outputFile.exists()) {
-            outputFile.delete()
+    // Load the engine exactly once after shouldLoadEngine becomes true.
+    LaunchedEffect(shouldLoadEngine) {
+        if (!shouldLoadEngine || isLoadingEngine || engineError != null) return@LaunchedEffect
+        isLoadingEngine = true
+        try {
+            withContext(Dispatchers.IO) { InferenceModel.resetInstance(context) }
+            withContext(Dispatchers.Main) { onModelLoaded() }
+        } catch (e: ModelLoadFailException) {
+            engineError = e.localizedMessage ?: "Bilinmeyen hata"
+            withContext(Dispatchers.IO) {
+                val f = File(InferenceModel.modelPathFromUrl(context))
+                if (f.exists()) f.delete()
+            }
+        } catch (e: ModelSessionCreateFailException) {
+            engineError = e.localizedMessage ?: "Bilinmeyen hata"
+        } catch (e: Throwable) {
+            engineError = e.localizedMessage ?: "Bilinmeyen hata"
+        } finally {
+            isLoadingEngine = false
         }
+    }
+
+    when {
+        engineError != null -> ErrorMessage(engineError!!) {
+            engineError = null
+            onGoBack()
+        }
+        downloadState is ModelDownloadManager.State.Error -> ErrorMessage(downloadState.message) {
+            ModelDownloadManager.clearState(model.name)
+            onGoBack()
+        }
+        downloadState is ModelDownloadManager.State.InProgress -> DownloadIndicator(
+            progress = downloadState.progress,
+            onCancel = {
+                ModelDownloadManager.cancelDownload(model.name)
+                onGoBack()
+            },
+            onMoveToBackground = onGoBack
+        )
+        else -> LoadingIndicator()
     }
 }
 
 @Composable
-fun DownloadIndicator(progress: Int, onCancel: () -> Unit) {
+fun DownloadIndicator(
+    progress: Int,
+    onCancel: () -> Unit,
+    onMoveToBackground: () -> Unit
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Downloading Model: $progress%",
+            text = "Model indiriliyor: $progress%",
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(bottom = 8.dp)
         )
         CircularProgressIndicator(progress = { progress / 100f })
-        Button(onClick = onCancel, modifier = Modifier.padding(top = 8.dp)) {
-            Text("Cancel")
+        Row(
+            modifier = Modifier.padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(onClick = onMoveToBackground) {
+                Text("Arka Plan")
+            }
+            Button(onClick = onCancel) {
+                Text("İptal")
+            }
         }
     }
 }
@@ -228,8 +158,7 @@ fun ErrorMessage(
             modifier = Modifier.padding(16.dp)
         )
         Button(onClick = onGoBack, modifier = Modifier.padding(top = 16.dp)) {
-            Text("Go Back")
+            Text("Geri")
         }
     }
 }
-

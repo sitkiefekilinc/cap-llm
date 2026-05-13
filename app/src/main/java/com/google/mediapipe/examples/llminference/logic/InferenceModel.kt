@@ -6,6 +6,8 @@ import android.content.Context
 
 import android.net.Uri
 
+import android.os.BatteryManager
+
 import android.os.Debug
 
 import android.util.Log
@@ -312,6 +314,28 @@ class InferenceModel private constructor(context: Context) {
 
 
 
+    private fun getBatteryPercent(context: Context): Float {
+
+        val bm = context.applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+
+        val level = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+
+        return if (level < 0) Float.NaN else level.toFloat()
+
+    }
+
+
+
+    private fun batteryDrop(start: Float, end: Float): Float {
+
+        if (start.isNaN() || end.isNaN()) return 0f
+
+        return (start - end).coerceAtLeast(0f)
+
+    }
+
+
+
     // ── Inference ────────────────────────────────────────────────────────────
 
 
@@ -353,6 +377,8 @@ class InferenceModel private constructor(context: Context) {
     ): Pair<String, BenchmarkResult> = suspendCancellableCoroutine { continuation ->
 
         val startRam = getNativeMemoryMb()
+
+        val startBattery = getBatteryPercent(context)
 
         val startTime = System.currentTimeMillis()
 
@@ -400,6 +426,8 @@ class InferenceModel private constructor(context: Context) {
 
                                 val endRam = getNativeMemoryMb()
 
+                                val endBattery = getBatteryPercent(context)
+
                                 val outputTokens = charCount / 4
 
                                 val genSec = (totalTime - firstTokenTime) / 1000.0
@@ -414,7 +442,9 @@ class InferenceModel private constructor(context: Context) {
 
                                     tps = if (genSec > 0) outputTokens / genSec else 0.0,
 
-                                    ramUsageDeltaMb = max(0, endRam - startRam)
+                                    ramUsageDeltaMb = max(0, endRam - startRam),
+
+                                    batteryDrop = batteryDrop(startBattery, endBattery)
 
                                 )
 
@@ -484,6 +514,8 @@ class InferenceModel private constructor(context: Context) {
 
                         val endRam = getNativeMemoryMb()
 
+                        val endBattery = getBatteryPercent(context)
+
                         val outputTokens = charCount / 4
 
                         val genSec = (totalTime - firstTokenTime) / 1000.0
@@ -498,7 +530,9 @@ class InferenceModel private constructor(context: Context) {
 
                             tps = if (genSec > 0) outputTokens / genSec else 0.0,
 
-                            ramUsageDeltaMb = max(0, endRam - startRam)
+                            ramUsageDeltaMb = max(0, endRam - startRam),
+
+                            batteryDrop = batteryDrop(startBattery, endBattery)
 
                         )
 
@@ -540,6 +574,8 @@ class InferenceModel private constructor(context: Context) {
 
         val startRam = getNativeMemoryMb()
 
+        val startBattery = getBatteryPercent(context)
+
         val startTime = System.currentTimeMillis()
 
         var firstTokenTime: Long = 0
@@ -580,6 +616,8 @@ class InferenceModel private constructor(context: Context) {
 
                             val endRam = getNativeMemoryMb()
 
+                            val endBattery = getBatteryPercent(context)
+
                             val outputTokens = charCount / 4
 
                             val genSec = (totalTime - firstTokenTime) / 1000.0
@@ -594,7 +632,9 @@ class InferenceModel private constructor(context: Context) {
 
                                 tps = if (genSec > 0) outputTokens / genSec else 0.0,
 
-                                ramUsageDeltaMb = max(0, endRam - startRam)
+                                ramUsageDeltaMb = max(0, endRam - startRam),
+
+                                batteryDrop = batteryDrop(startBattery, endBattery)
 
                             ))
 
@@ -643,6 +683,8 @@ class InferenceModel private constructor(context: Context) {
 
                         val endRam = getNativeMemoryMb()
 
+                        val endBattery = getBatteryPercent(context)
+
                         val outputTokens = charCount / 4
 
                         val genSec = (totalTime - firstTokenTime) / 1000.0
@@ -657,7 +699,9 @@ class InferenceModel private constructor(context: Context) {
 
                             tps = if (genSec > 0) outputTokens / genSec else 0.0,
 
-                            ramUsageDeltaMb = max(0, endRam - startRam)
+                            ramUsageDeltaMb = max(0, endRam - startRam),
+
+                            batteryDrop = batteryDrop(startBattery, endBattery)
 
                         ))
 
@@ -770,6 +814,13 @@ class InferenceModel private constructor(context: Context) {
 
 
         fun modelExists(context: Context): Boolean = File(modelPath(context)).exists()
+
+        fun modelExistsFor(context: Context, target: Model): Boolean {
+            val urlFileName = Uri.parse(target.url).lastPathSegment ?: ""
+            val downloaded = if (urlFileName.isNotEmpty())
+                File(context.filesDir, urlFileName).absolutePath else ""
+            return File(downloaded).exists() || File(target.path).exists()
+        }
 
         fun closeIfExists() {
             instance?.close()

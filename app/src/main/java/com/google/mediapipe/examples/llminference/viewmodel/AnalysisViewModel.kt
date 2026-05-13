@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import com.google.mediapipe.examples.llminference.data.*
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
+import com.google.mediapipe.examples.llminference.logic.Runtime
 import com.google.mediapipe.examples.llminference.network.ClaudeApiService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -16,10 +17,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import com.google.mediapipe.examples.llminference.logic.Runtime
 
 sealed class AnalysisState {
     object Idle : AnalysisState()
+    /** Initial gate: user picks between running prompts fresh or reusing the
+     *  last persisted run for this model. */
+    data class Choice(val hasCached: Boolean) : AnalysisState()
     data class RunningPrompts(val current: Int, val total: Int) : AnalysisState()
     object SendingToApi : AnalysisState()
     data class Done(val result: ClaudeAnalysisResult) : AnalysisState()
@@ -32,18 +35,34 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
     val state = _state.asStateFlow()
 
     private val apiService = ClaudeApiService()
+    private var currentModel: Model? = null
 
-    fun startAnalysis(model: Model) {
+    /** Called once by the screen on entry. Switches to the Choice state for the
+     *  given model so the user can pick fresh vs cached. */
+    fun prepare(model: Model) {
+        currentModel = model
+        if (_state.value is AnalysisState.Idle) {
+            _state.value = AnalysisState.Choice(AnalysisHistoryStore.has(context, model.name))
+        }
+    }
+
+    fun runFresh() {
+        val model = currentModel ?: return
         viewModelScope.launch {
-            _state.value = AnalysisState.RunningPrompts(0, Prompts.items.size)
+            val prompts = Prompts.items(context)
+            if (prompts.isEmpty()) {
+                _state.value = AnalysisState.Error("Prompt dataset'leri yüklenemedi")
+                return@launch
+            }
+            _state.value = AnalysisState.RunningPrompts(0, prompts.size)
             val promptResults = mutableListOf<PromptResult>()
 
             try {
                 InferenceModel.model = model
                 val inferenceModel = InferenceModel.getInstance(context)
 
-                Prompts.items.forEachIndexed { index, promptItem ->
-                    _state.value = AnalysisState.RunningPrompts(index + 1, Prompts.items.size)
+                prompts.forEachIndexed { index, promptItem ->
+                    _state.value = AnalysisState.RunningPrompts(index + 1, prompts.size)
                     try {
                         val needsReset = promptItem.type == "standalone" || promptItem.chainPos == 1
                         if (needsReset) {
@@ -66,22 +85,45 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
                 return@launch
             }
 
-            _state.value = AnalysisState.SendingToApi
+            PromptResultStore.results[model.name] = promptResults
+            withContext(Dispatchers.IO) {
+                AnalysisHistoryStore.save(context, model.name, promptResults)
+            }
 
-            val apiKey = ApiKeyManager.getApiKey(context)
-            if (apiKey.isBlank()) {
-                _state.value = AnalysisState.Error("API anahtarı eksik. Ayarlardan ekleyin.")
+            sendToJudge(model.name, promptResults)
+        }
+    }
+
+    fun useCached() {
+        val model = currentModel ?: return
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                AnalysisHistoryStore.load(context, model.name)
+            }
+            if (cached.isNullOrEmpty()) {
+                _state.value = AnalysisState.Error("Daha önce analiz işlemi gerçekleştirilmedi")
                 return@launch
             }
+            PromptResultStore.results[model.name] = cached
+            sendToJudge(model.name, cached)
+        }
+    }
 
-            try {
-                PromptResultStore.results[model.name] = promptResults
-                val result = apiService.analyze(apiKey, mapOf(model.name to promptResults))
-                AnalysisResultStore.result = result
-                _state.value = AnalysisState.Done(result)
-            } catch (e: Exception) {
-                _state.value = AnalysisState.Error("API hatası: ${e.localizedMessage ?: "Bilinmeyen hata"}")
-            }
+    private suspend fun sendToJudge(modelName: String, results: List<PromptResult>) {
+        _state.value = AnalysisState.SendingToApi
+
+        val apiKey = ApiKeyManager.getApiKey(context)
+        if (apiKey.isBlank()) {
+            _state.value = AnalysisState.Error("API anahtarı eksik. Ayarlardan ekleyin.")
+            return
+        }
+
+        try {
+            val result = apiService.analyze(apiKey, mapOf(modelName to results))
+            AnalysisResultStore.result = result
+            _state.value = AnalysisState.Done(result)
+        } catch (e: Exception) {
+            _state.value = AnalysisState.Error("API hatası: ${e.localizedMessage ?: "Bilinmeyen hata"}")
         }
     }
 
@@ -90,6 +132,7 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
     companion object {
         fun getFactory(context: Context) = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                @Suppress("UNCHECKED_CAST")
                 return AnalysisViewModel(context.applicationContext) as T
             }
         }
