@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -95,6 +96,8 @@ fun SequenceTestScreen(
             item {
                 Spacer(modifier = Modifier.height(8.dp))
                 SequenceSummaryCard(results = results)
+                Spacer(modifier = Modifier.height(12.dp))
+                SequenceChartSection(results = results)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { onEvaluate(results.map { it.question to it.answer }) },
@@ -237,6 +240,95 @@ private fun MetricChip(label: String, value: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(label, fontSize = 10.sp, color = Color.Gray)
         Text(value, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun SequenceChartSection(results: List<SequenceResult>) {
+    val labels = listOf("General", "Specific", "Niche")
+
+    data class ChartSpec(val title: String, val values: List<Float>, val barColor: Color, val higherIsBetter: Boolean, val unit: String)
+
+    val charts = listOf(
+        ChartSpec(
+            "Hız — TPS (Saniyede Token)  •  Yüksek = İyi ★",
+            results.map { it.benchmark.tps.toFloat() },
+            Color(0xFF4CAF50), true, "TPS"
+        ),
+        ChartSpec(
+            "İlk Token Gecikmesi — TTFT (ms)  •  Düşük = İyi ★",
+            results.map { it.benchmark.ttftMs.toFloat() },
+            Color(0xFFF44336), false, "ms"
+        ),
+        ChartSpec(
+            "RAM Kullanımı — Δ MB  •  Düşük = İyi ★",
+            results.map { it.benchmark.ramUsageDeltaMb.toFloat().coerceAtLeast(0f) },
+            Color(0xFFFF9800), false, "MB"
+        )
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Performans Grafikleri", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+        charts.forEach { spec ->
+            val maxVal = spec.values.maxOrNull()?.takeIf { it > 0f } ?: 1f
+            val bestVal = if (spec.higherIsBetter) spec.values.maxOrNull() else spec.values.minOrNull()
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(spec.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    spec.values.forEachIndexed { i, v ->
+                        val isWinner = v == bestVal
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = labels[i],
+                                fontSize = 11.sp,
+                                modifier = Modifier.width(68.dp),
+                                fontWeight = if (isWinner) FontWeight.Bold else FontWeight.Normal
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(18.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                            ) {
+                                val fraction = if (spec.higherIsBetter) v / maxVal
+                                               else (maxVal - v + 0.01f) / maxVal
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(fraction.coerceIn(0.02f, 1f))
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (isWinner) spec.barColor else spec.barColor.copy(alpha = 0.45f))
+                                )
+                            }
+                            val displayVal = when (spec.unit) {
+                                "TPS" -> "${"%.1f".format(v)} TPS"
+                                else  -> "${v.toLong()} ${spec.unit}"
+                            }
+                            Text(
+                                text = displayVal,
+                                fontSize = 11.sp,
+                                fontWeight = if (isWinner) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.width(72.dp).padding(start = 6.dp),
+                                color = if (isWinner) spec.barColor else Color.Unspecified
+                            )
+                            Text(
+                                text = if (isWinner) "★" else " ",
+                                color = spec.barColor,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

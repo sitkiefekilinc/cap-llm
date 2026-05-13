@@ -55,12 +55,26 @@ fun BatchTestScreen(
         if (results.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(24.dp))
-                Text("Performance Trend (TPS)", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("Hız Trendi (TPS)", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 SimpleBarChart(results.map { it.benchmark.tps.toFloat() }, color = MaterialTheme.colorScheme.primary)
 
                 Spacer(modifier = Modifier.height(16.dp))
-                Text("Latency Trend (TTFT ms)", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("Gecikme Trendi — TTFT (ms)", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 SimpleBarChart(results.map { it.benchmark.ttftMs.toFloat() }, color = MaterialTheme.colorScheme.error)
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("RAM Kullanımı — Δ MB", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                SimpleBarChart(
+                    results.map { it.benchmark.ramUsageDeltaMb.toFloat().coerceAtLeast(0f) },
+                    color = Color(0xFFFF9800)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Çıktı Token Sayısı", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                SimpleBarChart(
+                    results.map { it.benchmark.outputTokens.toFloat() },
+                    color = Color(0xFF9C27B0)
+                )
             }
         }
 

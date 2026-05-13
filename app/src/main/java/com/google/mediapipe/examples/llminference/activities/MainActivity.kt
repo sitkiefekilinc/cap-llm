@@ -7,15 +7,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.google.mediapipe.examples.llminference.ui.theme.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -23,44 +19,34 @@ import androidx.navigation.compose.rememberNavController
 import com.google.mediapipe.examples.llminference.R
 import com.google.mediapipe.examples.llminference.ui.screens.*
 import com.google.mediapipe.examples.llminference.ui.theme.LLMInferenceTheme
-import com.google.mediapipe.examples.llminference.viewmodel.BatchViewModel
-import com.google.mediapipe.examples.llminference.viewmodel.EvaluationQueue
-import com.google.mediapipe.examples.llminference.viewmodel.EvaluationViewModel
-import com.google.mediapipe.examples.llminference.viewmodel.SequenceViewModel
-import com.google.mediapipe.examples.llminference.logic.InferenceModel
+import com.google.mediapipe.examples.llminference.viewmodel.AnalysisViewModel
+import com.google.mediapipe.examples.llminference.viewmodel.ComparisonViewModel
 
-// Ekran Sabitleri
-const val START_SCREEN = "start_screen"
-const val LOAD_SCREEN = "load_screen"
-const val CHAT_SCREEN = "chat_screen"
-const val BATCH_TEST_SCREEN = "batch_test_screen"
-const val SEQUENCE_TEST_SCREEN = "sequence_test_screen"
-const val EVALUATION_SCREEN = "evaluation_screen"
+const val START_SCREEN           = "start_screen"
+const val LOAD_SCREEN            = "load_screen"
+const val CHAT_SCREEN            = "chat_screen"
+const val ANALYSIS_SCREEN        = "analysis_screen"
+const val ANALYSIS_RESULT_SCREEN = "analysis_result_screen"
+const val COMPARISON_SCREEN      = "comparison_screen"
+const val API_KEY_SCREEN         = "api_key_screen"
+const val DIALOGUES_SCREEN       = "dialogues_screen"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             LLMInferenceTheme {
-                // Yükleme bittiğinde nereye gideceğimizi tutan değişken
                 var nextDestinationAfterLoading by remember { mutableStateOf(CHAT_SCREEN) }
 
-                Scaffold(
-                    topBar = { AppBar() }
-                ) { innerPadding ->
+                Scaffold(topBar = { AppBar() }) { innerPadding ->
                     Surface(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
+                        modifier = Modifier.fillMaxSize().padding(innerPadding),
                         color = MaterialTheme.colorScheme.background,
                     ) {
                         val navController = rememberNavController()
                         val startDestination = intent.getStringExtra("NAVIGATE_TO") ?: START_SCREEN
 
-                        NavHost(
-                            navController = navController,
-                            startDestination = startDestination
-                        ) {
+                        NavHost(navController = navController, startDestination = startDestination) {
 
                             composable(START_SCREEN) {
                                 SelectionRoute(
@@ -68,18 +54,22 @@ class MainActivity : ComponentActivity() {
                                         nextDestinationAfterLoading = CHAT_SCREEN
                                         navController.navigate(LOAD_SCREEN)
                                     },
-                                    onNavigateToBatch = {
-                                        nextDestinationAfterLoading = BATCH_TEST_SCREEN
+                                    onNavigateToAnalysis = {
+                                        nextDestinationAfterLoading = ANALYSIS_SCREEN
                                         navController.navigate(LOAD_SCREEN)
                                     },
-                                    onNavigateToSequence = {
-                                        nextDestinationAfterLoading = SEQUENCE_TEST_SCREEN
-                                        navController.navigate(LOAD_SCREEN)
+                                    onNavigateToComparison = {
+                                        navController.navigate(COMPARISON_SCREEN)
+                                    },
+                                    onNavigateToApiKey = {
+                                        navController.navigate(API_KEY_SCREEN)
+                                    },
+                                    onNavigateToDialogues = { modelName ->
+                                        navController.navigate("$DIALOGUES_SCREEN/$modelName")
                                     }
                                 )
                             }
 
-                            // 2. YÜKLEME VE İNDİRME EKRANI (CRASH ÖNLEYİCİ)
                             composable(LOAD_SCREEN) {
                                 LoadingRoute(
                                     onModelLoaded = {
@@ -91,7 +81,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            // 3. SOHBET EKRANI
                             composable(CHAT_SCREEN) {
                                 ChatRoute(onClose = {
                                     navController.navigate(START_SCREEN) {
@@ -100,56 +89,56 @@ class MainActivity : ComponentActivity() {
                                 })
                             }
 
-                            // 4. KARŞILAŞTIRMALI ANALİZ (BATCH) EKRANI
-                            composable(BATCH_TEST_SCREEN) {
+                            composable(ANALYSIS_SCREEN) {
                                 val context = LocalContext.current
-                                val batchViewModel: BatchViewModel = viewModel(
-                                    factory = BatchViewModel.getFactory(context)
+                                val analysisViewModel: AnalysisViewModel = viewModel(
+                                    factory = AnalysisViewModel.getFactory(context)
                                 )
-                                BatchTestScreen(
-                                    viewModel = batchViewModel,
+                                AnalysisScreen(
+                                    viewModel = analysisViewModel,
                                     onBack = {
                                         navController.navigate(START_SCREEN) {
-                                            popUpTo(BATCH_TEST_SCREEN) { inclusive = true }
+                                            popUpTo(ANALYSIS_SCREEN) { inclusive = true }
                                         }
                                     },
-                                    onEvaluate = { items ->
-                                        EvaluationQueue.items = items
-                                        EvaluationQueue.sourceModelName = InferenceModel.model.name
-                                        navController.navigate(EVALUATION_SCREEN)
+                                    onResultReady = {
+                                        navController.navigate(ANALYSIS_RESULT_SCREEN) {
+                                            popUpTo(ANALYSIS_SCREEN) { inclusive = true }
+                                        }
                                     }
                                 )
                             }
 
-                            // 5. SEQUENCE ANALİZ EKRANI
-                            composable(SEQUENCE_TEST_SCREEN) {
-                                val context = LocalContext.current
-                                val sequenceViewModel: SequenceViewModel = viewModel(
-                                    factory = SequenceViewModel.getFactory(context)
+                            composable(ANALYSIS_RESULT_SCREEN) {
+                                AnalysisResultScreen(
+                                    onBack = { navController.popBackStack() }
                                 )
-                                SequenceTestScreen(
-                                    viewModel = sequenceViewModel,
-                                    onBack = {
-                                        navController.navigate(START_SCREEN) {
-                                            popUpTo(SEQUENCE_TEST_SCREEN) { inclusive = true }
+                            }
+
+                            composable(COMPARISON_SCREEN) {
+                                val context = LocalContext.current
+                                val comparisonViewModel: ComparisonViewModel = viewModel(
+                                    factory = ComparisonViewModel.getFactory(context)
+                                )
+                                ComparisonScreen(
+                                    viewModel = comparisonViewModel,
+                                    onBack = { navController.popBackStack() },
+                                    onResultReady = {
+                                        navController.navigate(ANALYSIS_RESULT_SCREEN) {
+                                            popUpTo(COMPARISON_SCREEN) { inclusive = true }
                                         }
-                                    },
-                                    onEvaluate = { items ->
-                                        EvaluationQueue.items = items
-                                        EvaluationQueue.sourceModelName = InferenceModel.model.name
-                                        navController.navigate(EVALUATION_SCREEN)
                                     }
                                 )
                             }
 
-                            // 6. KALİTE DEĞERLENDİRME EKRANI
-                            composable(EVALUATION_SCREEN) {
-                                val context = LocalContext.current
-                                val evalViewModel: EvaluationViewModel = viewModel(
-                                    factory = EvaluationViewModel.getFactory(context)
-                                )
-                                EvaluationScreen(
-                                    viewModel = evalViewModel,
+                            composable(API_KEY_SCREEN) {
+                                ApiKeyScreen(onBack = { navController.popBackStack() })
+                            }
+
+                            composable("$DIALOGUES_SCREEN/{modelName}") { backStackEntry ->
+                                val modelName = backStackEntry.arguments?.getString("modelName") ?: ""
+                                DialoguesScreen(
+                                    modelName = modelName,
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -165,39 +154,17 @@ class MainActivity : ComponentActivity() {
     fun AppBar() {
         Column(modifier = Modifier.fillMaxWidth()) {
             TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
+                title = { Text(stringResource(R.string.app_name)) },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = DarkSurface,
-                    titleContentColor = TextPrimary,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    titleContentColor = MaterialTheme.colorScheme.primary,
                 ),
             )
-            // Gradient accent line
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(
-                        Brush.horizontalGradient(listOf(TealDark, TealPrimary, TealLight))
-                    )
-            )
-            // Disclaimer
-            Box(modifier = Modifier
-                .fillMaxWidth()
-                .background(DarkCard)
-            ) {
+            Box(modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
                 Text(
                     text = stringResource(R.string.disclaimer),
                     textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth().padding(8.dp)
                 )
             }

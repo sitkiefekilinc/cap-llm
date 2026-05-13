@@ -92,6 +92,8 @@ class InferenceModel private constructor(context: Context) {
 
     val uiState = UiState(model.thinking)
 
+    private var prefixApplied = false
+
 
 
     init {
@@ -262,6 +264,8 @@ class InferenceModel private constructor(context: Context) {
 
     fun resetSession() {
 
+        prefixApplied = false
+
         when (model.runtime) {
 
             Runtime.MEDIAPIPE -> {
@@ -277,6 +281,10 @@ class InferenceModel private constructor(context: Context) {
                 runCatching { liteRtConversation?.close() }
 
                 liteRtConversation = null
+
+                System.gc()
+
+                Thread.sleep(300)
 
                 createLiteRTConversation()
 
@@ -442,9 +450,19 @@ class InferenceModel private constructor(context: Context) {
 
                     ?: run { continuation.cancel(); return@suspendCancellableCoroutine }
 
+                continuation.invokeOnCancellation {
+                    runCatching { conversation.close() }
+                    liteRtConversation = null
+                }
+
+                val actualPrompt = if (!prefixApplied && model.promptPrefix.isNotEmpty()) {
+                    prefixApplied = true
+                    model.promptPrefix + prompt
+                } else prompt
+
                 val fullResponse = StringBuilder()
 
-                conversation.sendMessageAsync(prompt, object : MessageCallback {
+                conversation.sendMessageAsync(actualPrompt, object : MessageCallback {
 
                     override fun onMessage(message: Message) {
 
@@ -598,7 +616,12 @@ class InferenceModel private constructor(context: Context) {
 
                 val conversation = liteRtConversation ?: return null
 
-                conversation.sendMessageAsync(prompt, object : MessageCallback {
+                val actualPrompt = if (!prefixApplied && model.promptPrefix.isNotEmpty()) {
+                    prefixApplied = true
+                    model.promptPrefix + prompt
+                } else prompt
+
+                conversation.sendMessageAsync(actualPrompt, object : MessageCallback {
 
                     override fun onMessage(message: Message) {
 
@@ -694,7 +717,7 @@ class InferenceModel private constructor(context: Context) {
 
     companion object {
 
-        var model: Model = Model.GEMMA_3_1B_IT_GPU
+        var model: Model = Model.GEMMA3_1B_IT_CPU
 
         private var instance: InferenceModel? = null
 
@@ -717,6 +740,8 @@ class InferenceModel private constructor(context: Context) {
         fun resetInstance(context: Context): InferenceModel {
 
             instance?.close()
+
+            System.gc()
 
             return InferenceModel(context).also { instance = it }
 
@@ -745,6 +770,10 @@ class InferenceModel private constructor(context: Context) {
 
 
         fun modelExists(context: Context): Boolean = File(modelPath(context)).exists()
+
+        fun closeIfExists() {
+            instance?.close()
+        }
 
     }
 
