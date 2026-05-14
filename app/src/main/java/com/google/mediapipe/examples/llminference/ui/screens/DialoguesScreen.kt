@@ -27,17 +27,17 @@ fun DialoguesScreen(modelName: String, onBack: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "$modelName için henüz diyalog yok.",
+                        "No dialogues yet for $modelName.",
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Önce Analiz çalıştırın.",
+                        "Run the analysis first.",
                         fontSize = 13.sp,
                         color = Color.Gray
                     )
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = onBack) { Text("Geri") }
+                    Button(onClick = onBack) { Text("Back") }
                 }
             }
             return
@@ -60,7 +60,7 @@ fun DialoguesScreen(modelName: String, onBack: () -> Unit) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "${results.size} prompt • ${chains.size} zincir • ${standalones.size} bağımsız",
+                    "${results.size} prompts • ${chains.size} chains • ${standalones.size} standalone",
                     fontSize = 12.sp,
                     color = Color.Gray
                 )
@@ -70,7 +70,7 @@ fun DialoguesScreen(modelName: String, onBack: () -> Unit) {
             if (chains.isNotEmpty()) {
                 item {
                     Text(
-                        "Konuşma Zincirleri",
+                        "Conversation Chains",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.primary
@@ -87,7 +87,7 @@ fun DialoguesScreen(modelName: String, onBack: () -> Unit) {
                 item {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Bağımsız Promptlar",
+                        "Standalone Prompts",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.primary
@@ -102,7 +102,7 @@ fun DialoguesScreen(modelName: String, onBack: () -> Unit) {
         Button(
             onClick = onBack,
             modifier = Modifier.fillMaxWidth().padding(12.dp)
-        ) { Text("Geri") }
+        ) { Text("Back") }
     }
 }
 
@@ -126,12 +126,12 @@ private fun ChainCard(chainId: String, turns: List<PromptResult>) {
             ) {
                 Column {
                     Text(
-                        "Zincir: $chainId",
+                        "Chain: $chainId",
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                     )
                     Text(
-                        "${turns.size} tur • ${turns.firstOrNull()?.promptItem?.dataset ?: ""}",
+                        "${turns.size} turns • ${turns.firstOrNull()?.promptItem?.dataset ?: ""}",
                         fontSize = 11.sp,
                         color = Color.Gray
                     )
@@ -177,7 +177,7 @@ private fun TurnBlock(pos: Int, result: PromptResult) {
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "Kullanıcı: ${result.promptItem.prompt}",
+            "User: ${result.promptItem.prompt}",
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium
         )
@@ -191,7 +191,7 @@ private fun TurnBlock(pos: Int, result: PromptResult) {
         )
         if (needsTruncate) {
             Text(
-                text = if (outputExpanded) "Küçült" else "Devamını gör",
+                text = if (outputExpanded) "Collapse" else "Show more",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { outputExpanded = !outputExpanded }.padding(top = 2.dp)
@@ -237,9 +237,10 @@ private fun DialogueCard(result: PromptResult) {
                     HorizontalDivider()
                     Spacer(Modifier.height(6.dp))
                     if (result.promptItem.expected != null) {
-                        val correct = result.output.contains(result.promptItem.expected, ignoreCase = true)
+                        val correct = result.codeCorrect
+                            ?: result.output.contains(result.promptItem.expected, ignoreCase = true)
                         Text(
-                            "Beklenen: ${result.promptItem.expected}  ${if (correct) "✓ Doğru" else "✗ Yanlış"}",
+                            "Expected: ${result.promptItem.expected}  ${if (correct) "✓ Correct" else "✗ Wrong"}",
                             fontSize = 11.sp,
                             color = if (correct) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.SemiBold

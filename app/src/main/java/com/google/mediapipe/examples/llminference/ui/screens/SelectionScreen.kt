@@ -73,12 +73,12 @@ internal fun SelectionRoute(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Model Seç",
+                    text = "Select Model",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 TextButton(onClick = onNavigateToApiKey) {
-                    Text("⚙ API Anahtarı", fontSize = 12.sp)
+                    Text("⚙ API Key", fontSize = 12.sp)
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -162,7 +162,7 @@ internal fun SelectionRoute(
                                 containerColor = MaterialTheme.colorScheme.secondary
                             )
                         ) {
-                            Text("Analiz", fontSize = 13.sp)
+                            Text("Analyze", fontSize = 13.sp)
                         }
                     }
                     val hasDialogues = PromptResultStore.results.containsKey(model.name)
@@ -171,7 +171,7 @@ internal fun SelectionRoute(
                             onClick = { onNavigateToDialogues(model.name) },
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                         ) {
-                            Text("Diyalogları Gör", fontSize = 12.sp)
+                            Text("View Dialogues", fontSize = 12.sp)
                         }
                     }
                 }
@@ -187,7 +187,7 @@ internal fun SelectionRoute(
                     containerColor = MaterialTheme.colorScheme.tertiary
                 )
             ) {
-                Text("⚖  Tüm Modelleri Karşılaştır")
+                Text("⚖  Compare All Models")
             }
         }
     }
@@ -205,7 +205,7 @@ private fun DownloadStatusChip(
     when {
         state is ModelDownloadManager.State.InProgress -> AssistChip(
             onClick = onCancel,
-            label = { Text("İndiriliyor %${state.progress}", fontSize = 11.sp) },
+            label = { Text("Downloading ${state.progress}%", fontSize = 11.sp) },
             leadingIcon = {
                 Icon(Icons.Default.Close, contentDescription = null)
             },
@@ -213,7 +213,7 @@ private fun DownloadStatusChip(
         )
         state is ModelDownloadManager.State.Error -> AssistChip(
             onClick = onDismissError,
-            label = { Text("Hata: tekrar dene", fontSize = 11.sp) },
+            label = { Text("Error: retry", fontSize = 11.sp) },
             leadingIcon = {
                 Icon(
                     Icons.Default.ErrorOutline,
@@ -229,7 +229,7 @@ private fun DownloadStatusChip(
         isDownloaded -> AssistChip(
             onClick = {},
             enabled = false,
-            label = { Text("Model yüklü", fontSize = 11.sp) },
+            label = { Text("Installed", fontSize = 11.sp) },
             leadingIcon = {
                 Icon(
                     Icons.Default.CheckCircle,
@@ -245,7 +245,7 @@ private fun DownloadStatusChip(
         )
         else -> AssistChip(
             onClick = onDownload,
-            label = { Text("İndir", fontSize = 11.sp) },
+            label = { Text("Download", fontSize = 11.sp) },
             leadingIcon = {
                 Icon(Icons.Default.Download, contentDescription = null)
             },
@@ -265,14 +265,14 @@ private fun AuthStatusChip(
         !needsAuth -> AssistChip(
             onClick = {},
             enabled = false,
-            label = { Text("Yetki gerekmez", fontSize = 11.sp) },
+            label = { Text("No auth needed", fontSize = 11.sp) },
             leadingIcon = { Icon(Icons.Default.LockOpen, contentDescription = null) },
             modifier = modifier
         )
         isLoggedIn -> AssistChip(
             onClick = {},
             enabled = false,
-            label = { Text("Yetki alındı", fontSize = 11.sp) },
+            label = { Text("Authenticated", fontSize = 11.sp) },
             leadingIcon = {
                 Icon(
                     Icons.Default.CheckCircle,
@@ -288,7 +288,7 @@ private fun AuthStatusChip(
         )
         else -> AssistChip(
             onClick = onRequestAuth,
-            label = { Text("Yetki al", fontSize = 11.sp) },
+            label = { Text("Sign in", fontSize = 11.sp) },
             leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
             modifier = modifier
         )

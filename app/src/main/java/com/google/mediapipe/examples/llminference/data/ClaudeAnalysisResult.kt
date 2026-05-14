@@ -4,7 +4,12 @@ data class ClaudeAnalysisResult(
     val summary: AnalysisSummary,
     val models: List<ModelAnalysis>,
     val charts: List<ChartData>,
-    val insights: List<String>
+    val insights: List<String>,
+    /**
+     * Per-model commentary describing how well the model preserved context
+     * across multi-turn conversation chains (populated by the summary call).
+     */
+    val contextRetention: Map<String, String> = emptyMap()
 )
 
 data class AnalysisSummary(

@@ -37,7 +37,7 @@ fun AnalysisScreen(
     ) {
         item {
             Text(
-                "Model Analizi",
+                "Model Analysis",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -60,7 +60,7 @@ fun AnalysisScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Promptlar çalıştırılıyor…", fontWeight = FontWeight.Medium)
+                        Text("Running prompts…", fontWeight = FontWeight.Medium)
                         Spacer(Modifier.height(12.dp))
                         LinearProgressIndicator(
                             progress = { progress },
@@ -71,13 +71,33 @@ fun AnalysisScreen(
                     }
                 }
 
+                is AnalysisState.JudgingCode -> {
+                    val progress = if (s.total > 0) s.current.toFloat() / s.total else 0f
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Judging human_eval answers with Gemini…",
+                            fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        Spacer(Modifier.height(12.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text("${s.current} / ${s.total} code answers judged",
+                            fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+
                 is AnalysisState.SendingToApi -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(12.dp))
-                        Text("Gemini'ye gönderiliyor…", fontWeight = FontWeight.Medium)
+                        Text("Sending to Gemini…", fontWeight = FontWeight.Medium)
                         Text(
-                            "Analiz yapılıyor, lütfen bekleyin",
+                            if (s.stage.isNotBlank()) s.stage else "Analyzing, please wait",
                             fontSize = 12.sp,
                             color = Color.Gray
                         )
@@ -92,14 +112,14 @@ fun AnalysisScreen(
                         )
                     ) {
                         Text(
-                            "Hata: ${s.message}",
+                            "Error: ${s.message}",
                             modifier = Modifier.padding(16.dp),
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
                     Spacer(Modifier.height(8.dp))
                     Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                        Text("Geri")
+                        Text("Back")
                     }
                 }
 
@@ -107,7 +127,7 @@ fun AnalysisScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(8.dp))
-                        Text("Sonuç ekranına yönlendiriliyor…")
+                        Text("Redirecting to results…")
                     }
                 }
 
@@ -130,11 +150,11 @@ private fun ChoicePanel(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            "Analiz yöntemi seç",
+            "Pick an analysis mode",
             fontWeight = FontWeight.SemiBold
         )
         Text(
-            "Prompt'ları baştan çalıştırabilir veya bu modelin son kaydedilmiş sonuçlarını Gemini'ye gönderebilirsin.",
+            "Run the prompts from scratch, or send the most recently saved results for this model to Gemini.",
             fontSize = 12.sp,
             color = Color.Gray
         )
@@ -143,18 +163,18 @@ private fun ChoicePanel(
         Button(
             onClick = onRunFresh,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Prompt'ları tekrar çalıştır") }
+        ) { Text("Run prompts again") }
 
         OutlinedButton(
             onClick = onUseCached,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                if (hasCached) "Önceki sonuçları kullan"
-                else "Önceki sonuçları kullan (kayıt yok)"
+                if (hasCached) "Use previous results"
+                else "Use previous results (none saved)"
             )
         }
 
-        TextButton(onClick = onBack) { Text("Geri") }
+        TextButton(onClick = onBack) { Text("Back") }
     }
 }

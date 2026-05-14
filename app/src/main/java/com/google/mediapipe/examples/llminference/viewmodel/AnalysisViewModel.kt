@@ -10,6 +10,7 @@ import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.Runtime
 import com.google.mediapipe.examples.llminference.network.ClaudeApiService
+import com.google.mediapipe.examples.llminference.network.CodeJudgeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +25,8 @@ sealed class AnalysisState {
      *  last persisted run for this model. */
     data class Choice(val hasCached: Boolean) : AnalysisState()
     data class RunningPrompts(val current: Int, val total: Int) : AnalysisState()
-    object SendingToApi : AnalysisState()
+    data class JudgingCode(val current: Int, val total: Int) : AnalysisState()
+    data class SendingToApi(val stage: String = "") : AnalysisState()
     data class Done(val result: ClaudeAnalysisResult) : AnalysisState()
     data class Error(val message: String) : AnalysisState()
 }
@@ -35,6 +37,7 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
     val state = _state.asStateFlow()
 
     private val apiService = ClaudeApiService()
+    private val codeJudge = CodeJudgeService()
     private var currentModel: Model? = null
 
     /** Called once by the screen on entry. Switches to the Choice state for the
@@ -51,7 +54,7 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
         viewModelScope.launch {
             val prompts = Prompts.items(context)
             if (prompts.isEmpty()) {
-                _state.value = AnalysisState.Error("Prompt dataset'leri yüklenemedi")
+                _state.value = AnalysisState.Error("Prompt datasets could not be loaded")
                 return@launch
             }
             _state.value = AnalysisState.RunningPrompts(0, prompts.size)
@@ -76,21 +79,49 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
                     } catch (_: Throwable) { /* skip failed prompt, continue */ }
                 }
             } catch (e: Throwable) {
-                _state.value = AnalysisState.Error("Model yüklenemedi: ${e.localizedMessage ?: e::class.simpleName}")
+                _state.value = AnalysisState.Error("Model could not be loaded: ${e.localizedMessage ?: e::class.simpleName}")
                 return@launch
             }
 
             if (promptResults.isEmpty()) {
-                _state.value = AnalysisState.Error("Hiçbir prompt çalıştırılamadı")
+                _state.value = AnalysisState.Error("No prompts could be executed")
                 return@launch
             }
 
-            PromptResultStore.results[model.name] = promptResults
+            val apiKey = ApiKeyManager.getApiKey(context)
+            val judged = if (apiKey.isBlank()) promptResults
+                         else judgeHumanEval(promptResults, apiKey)
+
+            PromptResultStore.results[model.name] = judged
             withContext(Dispatchers.IO) {
-                AnalysisHistoryStore.save(context, model.name, promptResults)
+                AnalysisHistoryStore.save(context, model.name, judged)
             }
 
-            sendToJudge(model.name, promptResults)
+            sendToJudge(model.name, judged)
+        }
+    }
+
+    /**
+     * Runs [CodeJudgeService] on every `human_eval` answer and attaches the
+     * boolean verdict to a new PromptResult list. Other entries pass through
+     * untouched.
+     */
+    private suspend fun judgeHumanEval(
+        results: List<PromptResult>,
+        apiKey: String
+    ): List<PromptResult> {
+        val codeResults = results.withIndex().filter { it.value.promptItem.dataset == "human_eval" }
+        if (codeResults.isEmpty()) return results
+        val verdicts = mutableMapOf<Int, Boolean>()
+        codeResults.forEachIndexed { i, indexed ->
+            _state.value = AnalysisState.JudgingCode(i + 1, codeResults.size)
+            val correct = withContext(Dispatchers.IO) {
+                codeJudge.judgeCode(apiKey, indexed.value.promptItem.prompt, indexed.value.output)
+            }
+            verdicts[indexed.index] = correct
+        }
+        return results.mapIndexed { idx, r ->
+            if (verdicts.containsKey(idx)) r.copy(codeCorrect = verdicts[idx]) else r
         }
     }
 
@@ -101,7 +132,7 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
                 AnalysisHistoryStore.load(context, model.name)
             }
             if (cached.isNullOrEmpty()) {
-                _state.value = AnalysisState.Error("Daha önce analiz işlemi gerçekleştirilmedi")
+                _state.value = AnalysisState.Error("No previous analysis has been performed")
                 return@launch
             }
             PromptResultStore.results[model.name] = cached
@@ -110,20 +141,24 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
     }
 
     private suspend fun sendToJudge(modelName: String, results: List<PromptResult>) {
-        _state.value = AnalysisState.SendingToApi
+        _state.value = AnalysisState.SendingToApi("Preparing…")
 
         val apiKey = ApiKeyManager.getApiKey(context)
         if (apiKey.isBlank()) {
-            _state.value = AnalysisState.Error("API anahtarı eksik. Ayarlardan ekleyin.")
+            _state.value = AnalysisState.Error("Gemini API key missing. Add it from Settings.")
             return
         }
 
         try {
-            val result = apiService.analyze(apiKey, mapOf(modelName to results))
+            val result = apiService.analyzeBenchmark(
+                apiKey = apiKey,
+                modelResults = mapOf(modelName to results),
+                progress = { stage -> _state.value = AnalysisState.SendingToApi(stage) }
+            )
             AnalysisResultStore.result = result
             _state.value = AnalysisState.Done(result)
         } catch (e: Exception) {
-            _state.value = AnalysisState.Error("API hatası: ${e.localizedMessage ?: "Bilinmeyen hata"}")
+            _state.value = AnalysisState.Error("API error: ${e.localizedMessage ?: "Unknown error"}")
         }
     }
 

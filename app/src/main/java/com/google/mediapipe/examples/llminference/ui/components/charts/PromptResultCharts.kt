@@ -12,31 +12,33 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mediapipe.examples.llminference.data.PromptResult
-import com.google.mediapipe.examples.llminference.ui.theme.BrandBlue
 import com.google.mediapipe.examples.llminference.ui.theme.BrandLime
 import com.google.mediapipe.examples.llminference.ui.theme.BrandOrange
 import com.google.mediapipe.examples.llminference.ui.theme.BrandPurple
 
 /**
- * Five per-model charts computed straight from the persisted PromptResult list:
+ * Per-model charts computed straight from the persisted PromptResult list:
  *   1. Dataset accuracy (where `expected` is provided)
- *   2. TPS over prompt sequence (with dataset boundary markers)
+ *   2. Context retention commentary (Gemini text describing chain coherence)
  *   3. TTFT histogram
  *   4. Cumulative battery drop
  *   5. Chain-turn average TPS (only when chain prompts exist)
  *
- * Renders nothing if [results] is empty.
+ * The Gemini-generated [contextRetention] string replaces the old per-prompt
+ * sequence chart — it's a free-form qualitative read on how well the model
+ * preserved information across multi-turn conversation chains.
  */
 @Composable
 fun PromptResultCharts(
     modelName: String,
     results: List<PromptResult>,
+    contextRetention: String = "",
     modifier: Modifier = Modifier
 ) {
     if (results.isEmpty()) return
@@ -47,7 +49,7 @@ fun PromptResultCharts(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                "Performans Grafikleri — $modelName",
+                "Performance Charts — $modelName",
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 14.sp
             )
@@ -56,7 +58,7 @@ fun PromptResultCharts(
             DatasetAccuracyChart(results)
             Spacer(Modifier.height(14.dp))
 
-            TpsSequenceChart(results)
+            ContextRetentionCard(contextRetention, results)
             Spacer(Modifier.height(14.dp))
 
             TtftHistogramChart(results)
@@ -79,18 +81,16 @@ private fun DatasetAccuracyChart(results: List<PromptResult>) {
     val grouped = results.filter { it.promptItem.expected != null }
         .groupBy { it.promptItem.dataset }
     val accuracies = grouped.mapValues { (_, list) ->
-        val correct = list.count {
-            it.output.contains(it.promptItem.expected!!, ignoreCase = true)
-        }
+        val correct = list.count { isCorrect(it) }
         Pair(correct, list.size)
     }
 
     ChartTitle(
-        title = "1. Dataset Doğruluk",
-        subtitle = "expected içeren cevap oranı"
+        title = "1. Dataset Accuracy",
+        subtitle = "share of answers that solved the problem"
     )
     if (accuracies.isEmpty()) {
-        EmptyChart("Doğruluk hesaplanabilecek dataset yok")
+        EmptyChart("No dataset with checkable expected answers")
         return
     }
 
@@ -108,79 +108,49 @@ private fun DatasetAccuracyChart(results: List<PromptResult>) {
     }
 }
 
-// ─── 2. TPS over sequence ────────────────────────────────────────────────────
+// ─── 2. Context retention commentary ─────────────────────────────────────────
 
 @Composable
-private fun TpsSequenceChart(results: List<PromptResult>) {
-    val values = results.map { it.benchmark.tps.toFloat() }
-    val avg = values.average().toFloat()
-    val maxV = values.maxOrNull() ?: 0f
-    val minV = values.minOrNull() ?: 0f
-    val boundaryIdxs = results.mapIndexedNotNull { i, r ->
-        if (i == 0) null
-        else if (results[i - 1].promptItem.dataset != r.promptItem.dataset) i
-        else null
-    }
+private fun ContextRetentionCard(commentary: String, results: List<PromptResult>) {
+    val chainCount = results.filter { it.promptItem.type == "chain" }
+        .groupBy { it.promptItem.chainId ?: "" }
+        .filter { it.key.isNotEmpty() }.size
 
     ChartTitle(
-        title = "2. Sıraya Göre TPS",
-        subtitle = "warmup, thermal throttle ve dataset etkilerini gösterir"
+        title = "2. Context Retention",
+        subtitle = "Gemini's read on how well the model carried context across turns"
     )
 
-    val lineColor = BrandBlue
-    val gridColor = MaterialTheme.colorScheme.outlineVariant
-    val boundaryColor = MaterialTheme.colorScheme.outline
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(120.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(8.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
     ) {
-        if (values.size < 2) return@Canvas
-        val w = size.width
-        val h = size.height
-        val range = (maxV - minV).coerceAtLeast(0.01f)
-        val stepX = w / (values.size - 1).toFloat()
-
-        // Mid grid line at avg
-        val avgY = h - ((avg - minV) / range) * h
-        drawLine(
-            color = gridColor,
-            start = Offset(0f, avgY),
-            end = Offset(w, avgY),
-            strokeWidth = 1f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
-        )
-
-        // Dataset boundaries
-        boundaryIdxs.forEach { i ->
-            val x = i * stepX
-            drawLine(
-                color = boundaryColor,
-                start = Offset(x, 0f),
-                end = Offset(x, h),
-                strokeWidth = 1f,
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 4f))
-            )
+        Column(modifier = Modifier.padding(12.dp)) {
+            if (commentary.isBlank()) {
+                Text(
+                    "No commentary available yet — run a fresh analysis to populate this.",
+                    fontSize = 12.sp,
+                    fontStyle = FontStyle.Italic,
+                    color = Color.Gray
+                )
+            } else {
+                Text(
+                    commentary,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+            if (chainCount > 0) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Based on $chainCount conversation chain(s) from tr_benchmark.",
+                    fontSize = 10.sp,
+                    color = Color.Gray
+                )
+            }
         }
-
-        val path = Path()
-        values.forEachIndexed { i, v ->
-            val x = i * stepX
-            val y = h - ((v - minV) / range) * h
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        drawPath(path, color = lineColor, style = Stroke(width = 3f))
     }
-
-    LegendRow(
-        "Min" to "%.1f TPS".format(minV),
-        "Ort." to "%.1f TPS".format(avg),
-        "Max" to "%.1f TPS".format(maxV)
-    )
 }
 
 // ─── 3. TTFT histogram ───────────────────────────────────────────────────────
@@ -190,11 +160,11 @@ private fun TtftHistogramChart(results: List<PromptResult>) {
     val values = results.map { it.benchmark.ttftMs }.filter { it > 0 }
 
     ChartTitle(
-        title = "3. TTFT Dağılımı",
-        subtitle = "ilk token gecikme süresinin histogram'ı"
+        title = "3. TTFT Distribution",
+        subtitle = "histogram of time-to-first-token across prompts"
     )
     if (values.isEmpty()) {
-        EmptyChart("TTFT verisi yok")
+        EmptyChart("No TTFT data")
         return
     }
 
@@ -239,7 +209,7 @@ private fun TtftHistogramChart(results: List<PromptResult>) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text("${minV}ms", fontSize = 10.sp, color = Color.Gray)
-        Text("medyan ≈ ${values.sorted()[values.size / 2]}ms", fontSize = 10.sp, color = Color.Gray)
+        Text("median ≈ ${values.sorted()[values.size / 2]}ms", fontSize = 10.sp, color = Color.Gray)
         Text("${maxV}ms", fontSize = 10.sp, color = Color.Gray)
     }
 }
@@ -253,12 +223,12 @@ private fun BatteryCumulativeChart(results: List<PromptResult>) {
     val total = cumulative.lastOrNull() ?: 0f
 
     ChartTitle(
-        title = "4. Kümülatif Pil Tüketimi",
-        subtitle = "prompt sırasına göre toplam batarya düşüşü (%)"
+        title = "4. Cumulative Battery Drain",
+        subtitle = "total battery percentage drop across the run"
     )
 
     if (total == 0f) {
-        EmptyChart("Pil ölçümü kayıtlı değil")
+        EmptyChart("No battery readings recorded")
         return
     }
 
@@ -279,7 +249,6 @@ private fun BatteryCumulativeChart(results: List<PromptResult>) {
         val maxV = cumulative.last().coerceAtLeast(0.01f)
         val stepX = w / (cumulative.size - 1).toFloat()
 
-        // baseline
         drawLine(
             color = gridColor,
             start = Offset(0f, h),
@@ -287,7 +256,6 @@ private fun BatteryCumulativeChart(results: List<PromptResult>) {
             strokeWidth = 1f
         )
 
-        // filled area
         val area = Path()
         area.moveTo(0f, h)
         cumulative.forEachIndexed { i, v ->
@@ -299,7 +267,6 @@ private fun BatteryCumulativeChart(results: List<PromptResult>) {
         area.close()
         drawPath(area, color = areaColor.copy(alpha = 0.25f))
 
-        // line on top
         val line = Path()
         cumulative.forEachIndexed { i, v ->
             val x = i * stepX
@@ -310,9 +277,9 @@ private fun BatteryCumulativeChart(results: List<PromptResult>) {
     }
 
     LegendRow(
-        "Toplam düşüş" to "%.1f%%".format(total),
-        "Prompt başına" to "%.2f%%".format(total / cumulative.size.coerceAtLeast(1)),
-        "Prompt sayısı" to "${cumulative.size}"
+        "Total drop" to "%.1f%%".format(total),
+        "Per prompt" to "%.2f%%".format(total / cumulative.size.coerceAtLeast(1)),
+        "Prompt count" to "${cumulative.size}"
     )
 }
 
@@ -326,11 +293,11 @@ private fun ChainTurnChart(results: List<PromptResult>) {
         .toSortedMap()
 
     ChartTitle(
-        title = "5. Zincir Tur Performansı",
-        subtitle = "bağlam birikince hız nasıl değişiyor"
+        title = "5. Chain-Turn Performance",
+        subtitle = "how speed changes as conversation context grows"
     )
     if (byPos.isEmpty()) {
-        EmptyChart("Zincir verisi yok")
+        EmptyChart("No chain data")
         return
     }
 
@@ -343,9 +310,9 @@ private fun ChainTurnChart(results: List<PromptResult>) {
         tpsPerTurn.forEach { (pos, tps) ->
             val count = byPos[pos]?.size ?: 0
             HorizontalScoreBar(
-                label = "Tur $pos",
+                label = "Turn $pos",
                 fraction = tps / maxTps,
-                rightLabel = "%.1f TPS  •  $count örnek".format(tps),
+                rightLabel = "%.1f TPS  •  $count samples".format(tps),
                 barColor = BrandPurple
             )
         }
@@ -422,6 +389,17 @@ private fun LegendRow(vararg pairs: Pair<String, String>) {
             }
         }
     }
+}
+
+/**
+ * Per-prompt correctness rule. For `human_eval` we trust the Gemini-judged
+ * `codeCorrect` flag when available; otherwise we fall back to a case-
+ * insensitive substring match against `expected`.
+ */
+internal fun isCorrect(r: PromptResult): Boolean {
+    if (r.promptItem.dataset == "human_eval" && r.codeCorrect != null) return r.codeCorrect
+    val expected = r.promptItem.expected ?: return false
+    return r.output.contains(expected, ignoreCase = true)
 }
 
 private fun scoreColor(fraction: Float): Color = when {

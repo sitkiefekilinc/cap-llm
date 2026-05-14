@@ -49,7 +49,7 @@ fun ComparisonCharts(
     Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
         Column(Modifier.padding(14.dp)) {
             Text(
-                "Karşılaştırma Grafikleri",
+                "Comparison Charts",
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 14.sp
             )
@@ -80,7 +80,7 @@ private data class MetricRow(
 
 @Composable
 private fun WinMatrixTable(data: Map<String, List<PromptResult>>, models: List<String>) {
-    CmpChartTitle("1. Win-Matrix Tablosu", "her metrikte lider 🏆 ile işaretli")
+    CmpChartTitle("1. Win-Matrix Table", "leader in each metric marked with 🏆")
 
     val rows = mutableListOf<MetricRow>()
     rows += MetricRow(
@@ -107,9 +107,7 @@ private fun WinMatrixTable(data: Map<String, List<PromptResult>>, models: List<S
         val accs = data.mapValues { (_, r) ->
             val filtered = r.filter { it.promptItem.dataset == ds && it.promptItem.expected != null }
             if (filtered.isEmpty()) 0.0
-            else filtered.count {
-                it.output.contains(it.promptItem.expected!!, ignoreCase = true)
-            } * 100.0 / filtered.size
+            else filtered.count { isCorrect(it) } * 100.0 / filtered.size
         }
         rows += MetricRow("$ds (%)", true, accs, { "%.0f".format(it) })
     }
@@ -189,14 +187,13 @@ private fun ParetoScatter(
         val avgTps = results.map { it.benchmark.tps }.average().toFloat()
         val checked = results.filter { it.promptItem.expected != null }
         val accuracy = if (checked.isEmpty()) 0f
-        else checked.count { it.output.contains(it.promptItem.expected!!, ignoreCase = true) }
-            .toFloat() / checked.size * 100f
+        else checked.count { isCorrect(it) }.toFloat() / checked.size * 100f
         ParetoPoint(name, avgTps, accuracy, colors[i])
     }
 
     CmpChartTitle(
-        "2. Pareto: Hız vs Doğruluk",
-        "sağ-üst köşedeki modeller hem hızlı hem doğru"
+        "2. Pareto: Speed vs Accuracy",
+        "models in the upper-right corner are both fast and accurate"
     )
 
     val maxTps = (points.maxOf { it.tps }).coerceAtLeast(1f)
@@ -285,20 +282,18 @@ private fun DatasetGroupedBar(
                 it.promptItem.dataset == ds && it.promptItem.expected != null
             }
             if (r.isEmpty()) 0f
-            else r.count {
-                it.output.contains(it.promptItem.expected!!, ignoreCase = true)
-            }.toFloat() / r.size
+            else r.count { isCorrect(it) }.toFloat() / r.size
         }
     }
     val hasAny = grid.values.any { ds -> ds.values.any { it > 0f } }
 
     CmpChartTitle(
-        "3. Dataset × Model Doğruluk",
-        "her dataset için modellerin doğruluk oranı"
+        "3. Dataset × Model Accuracy",
+        "accuracy rate of each model per dataset"
     )
 
     if (!hasAny) {
-        CmpEmptyChart("expected içeren cevap kaydı yok")
+        CmpEmptyChart("No answers with expected values")
         return
     }
 
@@ -362,12 +357,12 @@ private fun BatteryMultiLine(
     val maxVal = series.maxOf { it.second.lastOrNull() ?: 0f }
 
     CmpChartTitle(
-        "4. Kümülatif Pil Tüketimi",
-        "tüm modellerin batarya düşüş eğrisi tek grafikte"
+        "4. Cumulative Battery Drain",
+        "every model's battery drop curve in one chart"
     )
 
     if (maxVal == 0f) {
-        CmpEmptyChart("Pil ölçümü kayıtlı değil")
+        CmpEmptyChart("No battery readings recorded")
         return
     }
 
@@ -427,7 +422,7 @@ private fun BatteryMultiLine(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "Toplam: %.1f%%".format(cum.lastOrNull() ?: 0f),
+                    "Total: %.1f%%".format(cum.lastOrNull() ?: 0f),
                     fontSize = 11.sp,
                     color = Color.Gray
                 )

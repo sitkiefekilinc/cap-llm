@@ -231,7 +231,7 @@ private fun HuggingFaceMenu() {
                     val intent = Intent(context, LoginActivity::class.java)
                     context.startActivity(intent)
                 },
-                label = { Text("HF Giriş", fontSize = 12.sp) },
+                label = { Text("HF Sign In", fontSize = 12.sp) },
                 leadingIcon = {
                     Icon(
                         Icons.AutoMirrored.Filled.Login,
@@ -269,7 +269,7 @@ private fun HuggingFaceMenu() {
             ) {
                 if (username != null) {
                     Text(
-                        text = "Giriş yapan: ${username}",
+                        text = "Signed in as: ${username}",
                         modifier = Modifier
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         fontSize = 12.sp
@@ -277,7 +277,7 @@ private fun HuggingFaceMenu() {
                     HorizontalDivider()
                 }
                 DropdownMenuItem(
-                    text = { Text("Çıkış Yap") },
+                    text = { Text("Sign Out") },
                     onClick = {
                         HuggingFaceAuth.logout(context)
                         menuExpanded = false

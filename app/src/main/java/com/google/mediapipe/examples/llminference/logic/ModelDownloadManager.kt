@@ -87,7 +87,7 @@ object ModelDownloadManager {
 
         try {
             if (model.url.isEmpty() || outputFile == null) {
-                update(model.name, State.Error("Lütfen modeli manuel olarak şuraya kopyalayın: ${model.path}"))
+                update(model.name, State.Error("Please copy the model manually to: ${model.path}"))
                 return
             }
 
@@ -98,7 +98,7 @@ object ModelDownloadManager {
                 if (accessToken.isNullOrEmpty()) {
                     update(
                         model.name,
-                        State.Error("Lütfen önce Hugging Face hesabınıza giriş yapın.", needsAuth = true)
+                        State.Error("Please sign in to your Hugging Face account first.", needsAuth = true)
                     )
                     return
                 }
@@ -115,13 +115,13 @@ object ModelDownloadManager {
                         update(
                             model.name,
                             State.Error(
-                                "Erişim reddedildi. Lütfen tekrar giriş yapın ve gerekli izinleri verin.",
+                                "Access denied. Please sign in again and grant the required permissions.",
                                 needsAuth = true
                             )
                         )
                         return
                     }
-                    update(model.name, State.Error("İndirme başarısız: ${response.code}"))
+                    update(model.name, State.Error("Download failed: ${response.code}"))
                     return
                 }
 
@@ -164,7 +164,7 @@ object ModelDownloadManager {
         } catch (e: Throwable) {
             Log.e(TAG, "Download failed for ${model.name}: ${e.message}", e)
             outputFile?.delete()
-            update(model.name, State.Error(e.localizedMessage ?: "Bilinmeyen hata"))
+            update(model.name, State.Error(e.localizedMessage ?: "Unknown error"))
         } finally {
             synchronized(lock) {
                 jobs.remove(model.name)

@@ -1,5 +1,7 @@
 package com.google.mediapipe.examples.llminference.ui.screens
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,13 +12,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mediapipe.examples.llminference.data.*
+import com.google.mediapipe.examples.llminference.pdf.PdfReportGenerator
 import com.google.mediapipe.examples.llminference.ui.components.charts.ComparisonCharts
 import com.google.mediapipe.examples.llminference.ui.components.charts.PromptResultCharts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val CHART_COLORS = listOf(
     Color(0xFF4CAF50),
@@ -32,13 +39,16 @@ fun AnalysisResultScreen(
     onOpenDialogueChat: (String) -> Unit = {}
 ) {
     val result = AnalysisResultStore.result
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pdfBusy by remember { mutableStateOf(false) }
 
     if (result == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Sonuç bulunamadı", style = MaterialTheme.typography.bodyLarge)
+                Text("No results found", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = onBack) { Text("Geri") }
+                Button(onClick = onBack) { Text("Back") }
             }
         }
         return
@@ -50,7 +60,7 @@ fun AnalysisResultScreen(
     ) {
         item {
             Text(
-                "Analiz Sonuçları",
+                "Analysis Results",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -66,16 +76,16 @@ fun AnalysisResultScreen(
                 )
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Özet", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    // "En İyi Model" yalnızca birden fazla modelin karşılaştırıldığı
-                    // analizlerde anlamlı; tek-model analizinde gizleniyor.
+                    Text("Summary", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                    // "Best Model" only makes sense when more than one model
+                    // was compared; hidden in single-model analysis.
                     if (result.models.size > 1 &&
                         result.summary.bestOverall.isNotBlank() &&
                         result.summary.bestOverall != "-"
                     ) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "En İyi Model: ${result.summary.bestOverall}",
+                            "Best Model: ${result.summary.bestOverall}",
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -122,7 +132,8 @@ fun AnalysisResultScreen(
                 item {
                     PromptResultCharts(
                         modelName = model.name,
-                        results = perPromptResults
+                        results = perPromptResults,
+                        contextRetention = result.contextRetention[model.name].orEmpty()
                     )
                 }
             }
@@ -133,7 +144,7 @@ fun AnalysisResultScreen(
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
-                        Text("Önemli Bulgular", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        Text("Key Findings", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                         Spacer(Modifier.height(8.dp))
                         result.insights.forEach { insight ->
                             Row(modifier = Modifier.padding(vertical = 4.dp)) {
@@ -152,11 +163,65 @@ fun AnalysisResultScreen(
         }
 
         item {
-            Button(
-                onClick = onBack,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Geri")
+                OutlinedButton(
+                    onClick = {
+                        if (pdfBusy) return@OutlinedButton
+                        pdfBusy = true
+                        scope.launch {
+                            val uri = try {
+                                withContext(Dispatchers.IO) {
+                                    val perModel = result.models
+                                        .mapNotNull { m ->
+                                            PromptResultStore.results[m.name]
+                                                ?.takeIf { it.isNotEmpty() }
+                                                ?.let { m.name to it }
+                                        }
+                                        .toMap()
+                                    PdfReportGenerator(context).generate(result, perModel)
+                                }
+                            } catch (e: Throwable) {
+                                android.util.Log.e("AnalysisResultScreen", "PDF generation crashed", e)
+                                null
+                            }
+                            pdfBusy = false
+                            if (uri != null) {
+                                Toast.makeText(
+                                    context,
+                                    "PDF saved to Downloads folder",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                runCatching {
+                                    val open = Intent(Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, "application/pdf")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(open)
+                                }
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Could not generate PDF",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    },
+                    enabled = !pdfBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (pdfBusy) "Preparing PDF…" else "📄  Download PDF Report")
+                }
+                Button(
+                    onClick = onBack,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Back")
+                }
             }
         }
     }
@@ -250,30 +315,30 @@ private fun ModelAnalysisCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MetricItem("Hız", "${"%.1f".format(model.avgTps)} TPS")
+                MetricItem("Speed", "${"%.1f".format(model.avgTps)} TPS")
                 MetricItem("TTFT", "${model.avgTtftMs}ms")
                 MetricItem("RAM", "+${model.avgRamMb}MB")
-                MetricItem("Tokenlar", "${model.totalTokens}")
+                MetricItem("Tokens", "${model.totalTokens}")
             }
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MetricItem("Bağlam\nTutarlılığı", "${"%.1f".format(model.chainCoherenceScore)}/10")
-                MetricItem("Doğruluk", "${"%.1f".format(model.accuracyScore)}/10")
-                MetricItem("Kalite", "${"%.1f".format(model.qualityScore)}/10")
+                MetricItem("Context\nCoherence", "${"%.1f".format(model.chainCoherenceScore)}/10")
+                MetricItem("Accuracy", "${"%.1f".format(model.accuracyScore)}/10")
+                MetricItem("Quality", "${"%.1f".format(model.qualityScore)}/10")
             }
             if (model.strengths.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text("Güçlü Yönler", fontSize = 11.sp, color = Color.Gray)
+                Text("Strengths", fontSize = 11.sp, color = Color.Gray)
                 model.strengths.forEach { s ->
                     Text("✓  $s", fontSize = 12.sp, color = Color(0xFF4CAF50))
                 }
             }
             if (model.weaknesses.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text("Zayıf Yönler", fontSize = 11.sp, color = Color.Gray)
+                Text("Weaknesses", fontSize = 11.sp, color = Color.Gray)
                 model.weaknesses.forEach { w ->
                     Text("✗  $w", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 }
@@ -282,7 +347,7 @@ private fun ModelAnalysisCard(
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider()
                 Spacer(Modifier.height(6.dp))
-                Text("Dataset Skorları", fontSize = 11.sp, color = Color.Gray)
+                Text("Dataset Scores", fontSize = 11.sp, color = Color.Gray)
                 Spacer(Modifier.height(4.dp))
                 model.datasetScores.forEach { ds ->
                     Row(
@@ -305,7 +370,7 @@ private fun ModelAnalysisCard(
                     onClick = onOpenDialogueChat,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("💬  Diyaloğu sohbet olarak göster", fontSize = 12.sp)
+                    Text("💬  View as Chat", fontSize = 12.sp)
                 }
             }
         }

@@ -10,6 +10,7 @@ import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.Runtime
 import com.google.mediapipe.examples.llminference.network.ClaudeApiService
+import com.google.mediapipe.examples.llminference.network.CodeJudgeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +32,12 @@ sealed class ComparisonState {
         val promptsDone: Int,
         val totalPrompts: Int
     ) : ComparisonState()
-    object SendingToApi : ComparisonState()
+    data class JudgingCode(
+        val modelName: String,
+        val current: Int,
+        val total: Int
+    ) : ComparisonState()
+    data class SendingToApi(val stage: String = "") : ComparisonState()
     data class Done(val result: ClaudeAnalysisResult) : ComparisonState()
     data class Error(val message: String) : ComparisonState()
 }
@@ -43,6 +49,7 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
 
     val models = Model.entries
     private val apiService = ClaudeApiService()
+    private val codeJudge = CodeJudgeService()
 
     /** Called once by the screen on entry. Switches to the Choice state. */
     fun prepare() {
@@ -57,7 +64,7 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
         viewModelScope.launch {
             val prompts = Prompts.items(context)
             if (prompts.isEmpty()) {
-                _state.value = ComparisonState.Error("Prompt dataset'leri yüklenemedi")
+                _state.value = ComparisonState.Error("Prompt datasets could not be loaded")
                 return@launch
             }
 
@@ -105,6 +112,8 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
 
                     if (promptResults.isNotEmpty()) {
                         allResults[model.name] = promptResults
+                        // human_eval answers are judged later, after all models
+                        // finish, so we batch all judging calls together.
                         withContext(Dispatchers.IO) {
                             AnalysisHistoryStore.save(context, model.name, promptResults)
                         }
@@ -122,12 +131,49 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
             }
 
             if (allResults.isEmpty()) {
-                _state.value = ComparisonState.Error("Hiçbir model çalıştırılamadı")
+                _state.value = ComparisonState.Error("No model could be executed")
                 return@launch
             }
 
-            allResults.forEach { (name, res) -> PromptResultStore.results[name] = res }
-            sendToJudge(allResults)
+            val apiKey = ApiKeyManager.getApiKey(context)
+            val judgedAll = if (apiKey.isBlank()) allResults
+                            else judgeAllHumanEval(allResults, apiKey)
+
+            judgedAll.forEach { (name, res) ->
+                PromptResultStore.results[name] = res
+                withContext(Dispatchers.IO) { AnalysisHistoryStore.save(context, name, res) }
+            }
+            sendToJudge(judgedAll)
+        }
+    }
+
+    private suspend fun judgeAllHumanEval(
+        allResults: Map<String, List<PromptResult>>,
+        apiKey: String
+    ): Map<String, List<PromptResult>> {
+        return allResults.mapValues { (modelName, results) ->
+            val codeIdxs = results.withIndex()
+                .filter { it.value.promptItem.dataset == "human_eval" }
+            if (codeIdxs.isEmpty()) return@mapValues results
+            val verdicts = mutableMapOf<Int, Boolean>()
+            codeIdxs.forEachIndexed { i, indexed ->
+                _state.value = ComparisonState.JudgingCode(
+                    modelName = modelName,
+                    current = i + 1,
+                    total = codeIdxs.size
+                )
+                val correct = withContext(Dispatchers.IO) {
+                    codeJudge.judgeCode(
+                        apiKey,
+                        indexed.value.promptItem.prompt,
+                        indexed.value.output
+                    )
+                }
+                verdicts[indexed.index] = correct
+            }
+            results.mapIndexed { idx, r ->
+                if (verdicts.containsKey(idx)) r.copy(codeCorrect = verdicts[idx]) else r
+            }
         }
     }
 
@@ -140,7 +186,7 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                 }.toMap()
             }
             if (loaded.isEmpty()) {
-                _state.value = ComparisonState.Error("Daha önce analiz işlemi gerçekleştirilmedi")
+                _state.value = ComparisonState.Error("No previous analysis has been performed")
                 return@launch
             }
             loaded.forEach { (name, res) -> PromptResultStore.results[name] = res }
@@ -149,18 +195,22 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
     }
 
     private suspend fun sendToJudge(results: Map<String, List<PromptResult>>) {
-        _state.value = ComparisonState.SendingToApi
+        _state.value = ComparisonState.SendingToApi("Preparing…")
         val apiKey = ApiKeyManager.getApiKey(context)
         if (apiKey.isBlank()) {
-            _state.value = ComparisonState.Error("API anahtarı eksik. Ayarlardan ekleyin.")
+            _state.value = ComparisonState.Error("Gemini API key missing. Add it from Settings.")
             return
         }
         try {
-            val result = apiService.analyze(apiKey, results)
+            val result = apiService.analyzeBenchmark(
+                apiKey = apiKey,
+                modelResults = results,
+                progress = { stage -> _state.value = ComparisonState.SendingToApi(stage) }
+            )
             AnalysisResultStore.result = result
             _state.value = ComparisonState.Done(result)
         } catch (e: Exception) {
-            _state.value = ComparisonState.Error("API hatası: ${e.localizedMessage ?: "Bilinmeyen hata"}")
+            _state.value = ComparisonState.Error("API error: ${e.localizedMessage ?: "Unknown error"}")
         }
     }
 

@@ -11,6 +11,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/**
+ * Calls Gemini Flash Lite to score benchmark runs.
+ *
+ * The pipeline used by [analyzeBenchmark] is **four dataset calls plus one
+ * summary call** — five Gemini calls in total, regardless of how many models
+ * are being analyzed. Per-dataset calls produce accuracy/quality scores and
+ * highlights that feed the charts; the final summary call produces the best-
+ * overall pick, per-model strengths/weaknesses, insights, and the context-
+ * retention commentary that replaces the old per-prompt sequence chart.
+ */
 class ClaudeApiService {
 
     private val client = OkHttpClient.Builder()
@@ -19,171 +29,425 @@ class ClaudeApiService {
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    suspend fun analyze(
+    /** Datasets whose IDs are stable across the project. */
+    private val DATASETS = listOf("gsm8k", "human_eval", "mmlu_stem", "tr_benchmark")
+
+    /** Stage callback for the UI ("Analyzing gsm8k…", "Summarizing…"). */
+    fun interface Progress { fun onStage(stage: String) }
+
+    suspend fun analyzeBenchmark(
         apiKey: String,
-        modelResults: Map<String, List<PromptResult>>
+        modelResults: Map<String, List<PromptResult>>,
+        progress: Progress? = null
     ): ClaudeAnalysisResult = withContext(Dispatchers.IO) {
-        val payload = buildPayload(modelResults)
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=$apiKey"
-
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("content-type", "application/json")
-            .post(payload.toRequestBody("application/json".toMediaType()))
-            .build()
-
-        val response = client.newCall(request).execute()
-        if (!response.isSuccessful) {
-            val errBody = response.body?.string()?.take(300) ?: ""
-            throw Exception("API ${response.code}: $errBody")
+        // 1. Four dataset calls
+        val perDataset = mutableMapOf<String, DatasetCallResult>()
+        for (ds in DATASETS) {
+            val subset = modelResults
+                .mapValues { (_, list) -> list.filter { it.promptItem.dataset == ds } }
+                .filterValues { it.isNotEmpty() }
+            if (subset.isEmpty()) continue
+            progress?.onStage("Evaluating $ds…")
+            perDataset[ds] = runCatching { analyzeDataset(apiKey, ds, subset) }
+                .getOrElse { DatasetCallResult(ds, emptyMap()) }
         }
 
-        val body = response.body?.string() ?: throw Exception("Boş yanıt")
-        val outer = JSONObject(body)
-        val text = outer
-            .getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
+        // 2. Summary call
+        progress?.onStage("Summarizing…")
+        val summaryCall = runCatching { analyzeSummary(apiKey, perDataset, modelResults) }
+            .getOrElse { SummaryCallResult(AnalysisSummary("-", "Analysis incomplete."), emptyMap(), emptyList()) }
 
-        val clean = text.trim()
-            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-
-        parseResult(JSONObject(clean))
+        assembleResult(modelResults, perDataset, summaryCall)
     }
 
-    private fun buildPayload(modelResults: Map<String, List<PromptResult>>): String {
-        val systemPrompt = """You are a technical AI model evaluator. Analyze the benchmark data and return ONLY valid JSON (no markdown, no explanation) with this exact schema:
+    // ── 1) Per-dataset analysis ──────────────────────────────────────────────
+
+    private data class DatasetCallResult(
+        val dataset: String,
+        val perModel: Map<String, DatasetModelEntry>
+    )
+
+    private data class DatasetModelEntry(
+        val accuracyPct: Double,
+        val qualityScore: Double,
+        val highlights: List<String>
+    )
+
+    private fun analyzeDataset(
+        apiKey: String,
+        datasetName: String,
+        modelResults: Map<String, List<PromptResult>>
+    ): DatasetCallResult {
+        val payload = buildDatasetPayload(datasetName, modelResults)
+        val text = callGemini(apiKey, payload)
+        return parseDatasetResponse(text, datasetName, modelResults.keys)
+    }
+
+    private fun buildDatasetPayload(
+        datasetName: String,
+        modelResults: Map<String, List<PromptResult>>
+    ): String {
+        val isCode = datasetName == "human_eval"
+        val hasExpected = modelResults.values.flatten().any { it.promptItem.expected != null }
+
+        val systemPrompt = """You evaluate language models on the "$datasetName" benchmark dataset.
+
+For each model below, score it 0-10 on quality and (where applicable) 0-100 on accuracy, then provide up to 2 short highlights. Return ONLY valid JSON, no markdown.
+
+Schema:
 {
-  "summary": {"best_overall": "string", "recommendation": "string"},
-  "models": [{
-    "name": "string",
-    "avg_tps": number,
-    "avg_ttft_ms": number,
-    "avg_ram_mb": number,
-    "total_tokens": number,
-    "quality_score": number,
-    "chain_coherence_score": number,
-    "accuracy_score": number,
-    "strengths": ["string"],
-    "weaknesses": ["string"],
-    "dataset_scores": [{"dataset": "string", "score": number}]
-  }],
-  "charts": [{
-    "title": "string",
-    "unit": "string",
-    "higher_is_better": boolean,
-    "data": [{"label": "string", "value": number}]
-  }],
-  "insights": ["string"]
+  "models": [
+    {
+      "name": "string",
+      "accuracy_pct": number,
+      "quality_score": number,
+      "highlights": ["string"]
+    }
+  ]
 }
 
 Scoring guide:
-- quality_score (0-10): overall response quality, coherence, relevance, completeness
-- chain_coherence_score (0-10): how well the model maintains and uses context across conversation chains (chain_pos >= 2 responses should explicitly reference earlier answers)
-- accuracy_score (0-10): for prompts with expected answers, how often the model answers correctly; 10 if no expected answers provided"""
+- accuracy_pct: ${if (hasExpected) "percentage of answers that solve the problem (0-100). " +
+    if (isCode) "For code, judge SEMANTIC correctness — different formatting, comments, or algorithms are fine if the function works."
+    else "Compare against expected literal answer." else "Use 0 if no expected answers exist."}
+- quality_score: overall response quality 0-10 (clarity, completeness, relevance)
+- highlights: 1-2 short notes about this model's behavior on $datasetName"""
 
-        val modelsArray = JSONArray()
-        modelResults.forEach { (modelName, results) ->
+        val modelsArr = JSONArray()
+        modelResults.forEach { (name, results) ->
             val obj = JSONObject()
-            obj.put("model", modelName)
+            obj.put("model", name)
+            obj.put("count", results.size)
+            obj.put("avg_tps", results.map { it.benchmark.tps }.average())
+            obj.put("avg_ttft_ms", results.map { it.benchmark.ttftMs }.average().toLong())
+            obj.put("avg_ram_mb", results.map { it.benchmark.ramUsageDeltaMb }.average().toLong())
+
+            val samplesArr = JSONArray()
+            results.forEach { r ->
+                val s = JSONObject()
+                s.put("prompt", r.promptItem.prompt.take(if (isCode) 280 else 200))
+                s.put("output", r.output.take(if (isCode) 400 else 300))
+                r.promptItem.expected?.let { s.put("expected", it.take(300)) }
+                // For human_eval, surface the per-prompt Gemini code judgment.
+                r.codeCorrect?.let { s.put("solves_problem", it) }
+                samplesArr.put(s)
+            }
+            obj.put("samples", samplesArr)
+            modelsArr.put(obj)
+        }
+
+        val userContent = "Dataset: $datasetName\nModels and their answers:\n$modelsArr"
+        return buildPayload(systemPrompt, userContent, maxTokens = 2048)
+    }
+
+    private fun parseDatasetResponse(
+        raw: String,
+        datasetName: String,
+        expectedModels: Set<String>
+    ): DatasetCallResult {
+        val clean = raw.trim()
+            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val map = mutableMapOf<String, DatasetModelEntry>()
+        try {
+            val arr = JSONObject(clean).optJSONArray("models") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
+                val name = m.optString("name", "")
+                if (name.isBlank()) continue
+                val hi = m.optJSONArray("highlights") ?: JSONArray()
+                map[name] = DatasetModelEntry(
+                    accuracyPct = m.optDouble("accuracy_pct", 0.0),
+                    qualityScore = m.optDouble("quality_score", 0.0),
+                    highlights = (0 until hi.length()).map { hi.getString(it) }
+                )
+            }
+        } catch (_: Exception) { /* tolerate malformed output */ }
+        // Ensure every expected model has an entry (even if Gemini omitted it).
+        expectedModels.forEach { map.putIfAbsent(it, DatasetModelEntry(0.0, 0.0, emptyList())) }
+        return DatasetCallResult(datasetName, map)
+    }
+
+    // ── 2) Overall summary ──────────────────────────────────────────────────
+
+    private data class SummaryCallResult(
+        val summary: AnalysisSummary,
+        val perModel: Map<String, SummaryModelEntry>,
+        val insights: List<String>
+    )
+
+    private data class SummaryModelEntry(
+        val strengths: List<String>,
+        val weaknesses: List<String>,
+        val contextRetention: String
+    )
+
+    private fun analyzeSummary(
+        apiKey: String,
+        perDataset: Map<String, DatasetCallResult>,
+        rawResults: Map<String, List<PromptResult>>
+    ): SummaryCallResult {
+        val payload = buildSummaryPayload(perDataset, rawResults)
+        val text = callGemini(apiKey, payload)
+        return parseSummaryResponse(text, rawResults.keys)
+    }
+
+    private fun buildSummaryPayload(
+        perDataset: Map<String, DatasetCallResult>,
+        rawResults: Map<String, List<PromptResult>>
+    ): String {
+        val systemPrompt = """You synthesize an overall verdict for benchmark runs already evaluated per-dataset.
+
+You receive: per-dataset scores for each model AND aggregate stats AND a small sample of multi-turn conversation chains. Decide the best overall model, per-model strengths/weaknesses, insights, and write a short "context_retention" commentary describing how well each model carries information across turns of a chain.
+
+Return ONLY valid JSON, no markdown.
+
+Schema:
+{
+  "summary": {"best_overall": "string", "recommendation": "string"},
+  "per_model": [
+    {
+      "name": "string",
+      "strengths": ["string"],
+      "weaknesses": ["string"],
+      "context_retention": "string"
+    }
+  ],
+  "insights": ["string"]
+}"""
+
+        // Per-model aggregates
+        val modelsArr = JSONArray()
+        rawResults.forEach { (name, results) ->
+            val obj = JSONObject()
+            obj.put("name", name)
             obj.put("total_prompts", results.size)
             obj.put("avg_tps", results.map { it.benchmark.tps }.average())
             obj.put("avg_ttft_ms", results.map { it.benchmark.ttftMs }.average().toLong())
             obj.put("avg_ram_mb", results.map { it.benchmark.ramUsageDeltaMb }.average().toLong())
-            obj.put("total_tokens", results.sumOf { it.benchmark.outputTokens })
+            obj.put("battery_drop", results.sumOf { it.benchmark.batteryDrop.toDouble() })
 
-            val byDataset = JSONArray()
-            results.groupBy { it.promptItem.dataset }.forEach { (dataset, items) ->
-                val ds = JSONObject()
-                ds.put("dataset", dataset)
-                ds.put("count", items.size)
-                ds.put("avg_tps", items.map { it.benchmark.tps }.average())
-                byDataset.put(ds)
-            }
-            obj.put("dataset_breakdown", byDataset)
-
-            val standalones = results.filter { it.promptItem.type == "standalone" }
-            val samplesArr = JSONArray()
-            standalones.shuffled().take(8).forEach { r ->
-                val s = JSONObject()
-                s.put("dataset", r.promptItem.dataset)
-                s.put("subcategory", r.promptItem.subcategory)
-                s.put("prompt", r.promptItem.prompt.take(150))
-                s.put("output", r.output.take(300))
-                s.put("tps", r.benchmark.tps)
-                s.put("ttft_ms", r.benchmark.ttftMs)
-                if (r.promptItem.expected != null) {
-                    s.put("expected_answer", r.promptItem.expected)
-                    s.put("model_correct", r.output.contains(r.promptItem.expected, ignoreCase = true))
+            // Per-dataset scores
+            val datasetScoresArr = JSONArray()
+            perDataset.forEach { (ds, dr) ->
+                dr.perModel[name]?.let { e ->
+                    val d = JSONObject()
+                    d.put("dataset", ds)
+                    d.put("accuracy_pct", e.accuracyPct)
+                    d.put("quality_score", e.qualityScore)
+                    if (e.highlights.isNotEmpty()) d.put("highlights", JSONArray(e.highlights))
+                    datasetScoresArr.put(d)
                 }
-                samplesArr.put(s)
             }
-            obj.put("standalone_samples", samplesArr)
+            obj.put("dataset_scores", datasetScoresArr)
 
-            val withExpected = results.filter { it.promptItem.expected != null }
-            if (withExpected.isNotEmpty()) {
-                val correct = withExpected.count { r ->
-                    r.output.contains(r.promptItem.expected!!, ignoreCase = true)
-                }
-                val accObj = JSONObject()
-                accObj.put("total_evaluated", withExpected.size)
-                accObj.put("correct", correct)
-                accObj.put("accuracy_pct", (correct * 100.0 / withExpected.size).toInt())
-                obj.put("accuracy_summary", accObj)
-            }
-
-            val chainGroups = results
+            // Chain samples for context_retention assessment (up to 3 chains)
+            val chains = results
                 .filter { it.promptItem.type == "chain" }
                 .groupBy { it.promptItem.chainId ?: "" }
                 .filter { it.key.isNotEmpty() }
-
-            if (chainGroups.isNotEmpty()) {
+            if (chains.isNotEmpty()) {
                 val chainsArr = JSONArray()
-                chainGroups.forEach { (chainId, turns) ->
-                    val chain = JSONObject()
-                    chain.put("chain_id", chainId)
+                chains.entries.take(3).forEach { (chainId, turns) ->
+                    val c = JSONObject()
+                    c.put("chain_id", chainId)
                     val turnsArr = JSONArray()
-                    turns.sortedBy { it.promptItem.chainPos ?: 0 }.forEach { turn ->
-                        val t = JSONObject()
-                        t.put("pos", turn.promptItem.chainPos)
-                        t.put("prompt", turn.promptItem.prompt.take(200))
-                        t.put("output", turn.output.take(400))
-                        turnsArr.put(t)
+                    turns.sortedBy { it.promptItem.chainPos ?: 0 }.forEach { t ->
+                        turnsArr.put(JSONObject()
+                            .put("pos", t.promptItem.chainPos)
+                            .put("prompt", t.promptItem.prompt.take(180))
+                            .put("output", t.output.take(280)))
                     }
-                    chain.put("turns", turnsArr)
-                    chainsArr.put(chain)
+                    c.put("turns", turnsArr)
+                    chainsArr.put(c)
                 }
-                obj.put("conversation_chains", chainsArr)
-                obj.put("chain_count", chainGroups.size)
+                obj.put("chain_samples", chainsArr)
             }
-
-            modelsArray.put(obj)
+            modelsArr.put(obj)
         }
 
-        val isComparison = modelResults.size > 1
-        val promptCount = modelResults.values.firstOrNull()?.size ?: 0
+        val isComparison = rawResults.size > 1
         val userContent = if (isComparison)
-            "Compare these ${modelResults.size} models running on Android. Each tested with $promptCount prompts (standalones + conversation chains):\n$modelsArray"
+            "Compare these ${rawResults.size} models running on Android:\n$modelsArr"
         else
-            "Analyze this model running on Android with $promptCount prompts (standalones + conversation chains):\n$modelsArray"
+            "Provide an overall assessment of this model running on Android:\n$modelsArr"
 
-        val systemPart = JSONObject().put("text", systemPrompt)
+        return buildPayload(systemPrompt, userContent, maxTokens = 4096)
+    }
+
+    private fun parseSummaryResponse(
+        raw: String,
+        expectedModels: Set<String>
+    ): SummaryCallResult {
+        val clean = raw.trim()
+            .removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        try {
+            val obj = JSONObject(clean)
+            val sumObj = obj.optJSONObject("summary") ?: JSONObject()
+            val summary = AnalysisSummary(
+                bestOverall = sumObj.optString("best_overall", "-"),
+                recommendation = sumObj.optString("recommendation", "")
+            )
+            val perModel = mutableMapOf<String, SummaryModelEntry>()
+            val pmArr = obj.optJSONArray("per_model") ?: JSONArray()
+            for (i in 0 until pmArr.length()) {
+                val m = pmArr.getJSONObject(i)
+                val name = m.optString("name", "")
+                if (name.isBlank()) continue
+                val s = m.optJSONArray("strengths") ?: JSONArray()
+                val w = m.optJSONArray("weaknesses") ?: JSONArray()
+                perModel[name] = SummaryModelEntry(
+                    strengths = (0 until s.length()).map { s.getString(it) },
+                    weaknesses = (0 until w.length()).map { w.getString(it) },
+                    contextRetention = m.optString("context_retention", "")
+                )
+            }
+            expectedModels.forEach {
+                perModel.putIfAbsent(it, SummaryModelEntry(emptyList(), emptyList(), ""))
+            }
+            val insightsArr = obj.optJSONArray("insights") ?: JSONArray()
+            val insights = (0 until insightsArr.length()).map { insightsArr.getString(it) }
+            return SummaryCallResult(summary, perModel, insights)
+        } catch (_: Exception) {
+            return SummaryCallResult(
+                AnalysisSummary("-", "Summary parse error."),
+                expectedModels.associateWith { SummaryModelEntry(emptyList(), emptyList(), "") },
+                emptyList()
+            )
+        }
+    }
+
+    // ── Assembly ─────────────────────────────────────────────────────────────
+
+    private fun assembleResult(
+        modelResults: Map<String, List<PromptResult>>,
+        perDataset: Map<String, DatasetCallResult>,
+        summaryCall: SummaryCallResult
+    ): ClaudeAnalysisResult {
+
+        // Per-model rollup
+        val models = modelResults.map { (name, results) ->
+            val avgTps = results.map { it.benchmark.tps }.average()
+            val avgTtft = results.map { it.benchmark.ttftMs }.average().toLong()
+            val avgRam = results.map { it.benchmark.ramUsageDeltaMb }.average().toLong()
+            val totalTokens = results.sumOf { it.benchmark.outputTokens }
+
+            // Score aggregates from dataset calls
+            val perModelScores = perDataset.values.mapNotNull { dr -> dr.perModel[name] }
+            val avgQuality = if (perModelScores.isEmpty()) 0.0
+                             else perModelScores.map { it.qualityScore }.average()
+            val accuracyEntries = perDataset.entries.mapNotNull { (_, dr) -> dr.perModel[name] }
+                .filter { it.accuracyPct > 0.0 }
+            val accuracyAvg10 = if (accuracyEntries.isEmpty()) 0.0
+                                else accuracyEntries.map { it.accuracyPct / 10.0 }.average()
+
+            val datasetScores = perDataset.map { (ds, dr) ->
+                val e = dr.perModel[name]
+                DatasetScore(
+                    dataset = ds,
+                    score = e?.qualityScore ?: 0.0
+                )
+            }
+
+            val sum = summaryCall.perModel[name]
+            ModelAnalysis(
+                name = name,
+                avgTps = avgTps,
+                avgTtftMs = avgTtft,
+                avgRamMb = avgRam,
+                totalTokens = totalTokens,
+                qualityScore = avgQuality,
+                chainCoherenceScore = scoreContextRetention(sum?.contextRetention.orEmpty()),
+                accuracyScore = accuracyAvg10,
+                strengths = sum?.strengths.orEmpty(),
+                weaknesses = sum?.weaknesses.orEmpty(),
+                datasetScores = datasetScores
+            )
+        }
+
+        // Build charts from per-dataset scores
+        val charts = buildCharts(modelResults, perDataset)
+
+        val contextRetention = summaryCall.perModel
+            .mapValues { it.value.contextRetention }
+            .filterValues { it.isNotBlank() }
+
+        return ClaudeAnalysisResult(
+            summary = summaryCall.summary,
+            models = models,
+            charts = charts,
+            insights = summaryCall.insights,
+            contextRetention = contextRetention
+        )
+    }
+
+    /** Very lightweight 0-10 score derived from commentary tone — no extra API call. */
+    private fun scoreContextRetention(commentary: String): Double {
+        if (commentary.isBlank()) return 0.0
+        val low = commentary.lowercase()
+        val good = listOf("excellent", "strong", "well", "preserves", "maintains", "good", "consistent")
+        val bad = listOf("poor", "loses", "forgets", "fails", "drops", "inconsistent", "weak")
+        val g = good.count { it in low }
+        val b = bad.count { it in low }
+        return ((g - b + 3) * 1.5).coerceIn(0.0, 10.0)
+    }
+
+    private fun buildCharts(
+        modelResults: Map<String, List<PromptResult>>,
+        perDataset: Map<String, DatasetCallResult>
+    ): List<ChartData> {
+        val out = mutableListOf<ChartData>()
+
+        // Quality score chart (per model)
+        out += ChartData(
+            title = "Average Quality Score (0–10)",
+            unit = "",
+            higherIsBetter = true,
+            data = modelResults.keys.map { name ->
+                val scores = perDataset.values.mapNotNull { it.perModel[name]?.qualityScore }
+                ChartEntry(name, if (scores.isEmpty()) 0f else scores.average().toFloat())
+            }
+        )
+
+        // Per-dataset accuracy chart (1 per dataset that has expected answers)
+        perDataset.forEach { (ds, dr) ->
+            val hasAcc = dr.perModel.values.any { it.accuracyPct > 0.0 }
+            if (!hasAcc) return@forEach
+            out += ChartData(
+                title = "Accuracy on $ds (%)",
+                unit = "%",
+                higherIsBetter = true,
+                data = modelResults.keys.map { name ->
+                    val e = dr.perModel[name]
+                    ChartEntry(name, e?.accuracyPct?.toFloat() ?: 0f)
+                }
+            )
+        }
+
+        // Speed chart
+        out += ChartData(
+            title = "Average Speed (TPS)",
+            unit = "TPS",
+            higherIsBetter = true,
+            data = modelResults.map { (name, results) ->
+                ChartEntry(name, results.map { it.benchmark.tps }.average().toFloat())
+            }
+        )
+
+        return out
+    }
+
+    // ── HTTP helper ──────────────────────────────────────────────────────────
+
+    private fun buildPayload(systemPrompt: String, userContent: String, maxTokens: Int): String {
         val systemInstruction = JSONObject()
-            .put("parts", JSONArray().put(systemPart))
-
-        val userPart = JSONObject().put("text", userContent)
+            .put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
         val userMessage = JSONObject()
             .put("role", "user")
-            .put("parts", JSONArray().put(userPart))
-
+            .put("parts", JSONArray().put(JSONObject().put("text", userContent)))
         val genConfig = JSONObject()
-            .put("maxOutputTokens", 8192)
+            .put("maxOutputTokens", maxTokens)
             .put("temperature", 0.1)
-
         return JSONObject()
             .put("systemInstruction", systemInstruction)
             .put("contents", JSONArray().put(userMessage))
@@ -191,55 +455,25 @@ Scoring guide:
             .toString()
     }
 
-    private fun parseResult(json: JSONObject): ClaudeAnalysisResult {
-        val summaryJson = json.getJSONObject("summary")
-        val summary = AnalysisSummary(
-            bestOverall = summaryJson.optString("best_overall", "-"),
-            recommendation = summaryJson.optString("recommendation", "-")
-        )
-
-        val modelsJson = json.optJSONArray("models") ?: JSONArray()
-        val models = (0 until modelsJson.length()).map { i ->
-            val m = modelsJson.getJSONObject(i)
-            val strengthsArr = m.optJSONArray("strengths") ?: JSONArray()
-            val weaknessesArr = m.optJSONArray("weaknesses") ?: JSONArray()
-            val datasetArr = m.optJSONArray("dataset_scores") ?: JSONArray()
-            ModelAnalysis(
-                name = m.optString("name", ""),
-                avgTps = m.optDouble("avg_tps", 0.0),
-                avgTtftMs = m.optLong("avg_ttft_ms", 0),
-                avgRamMb = m.optLong("avg_ram_mb", 0),
-                totalTokens = m.optInt("total_tokens", 0),
-                qualityScore = m.optDouble("quality_score", 0.0),
-                chainCoherenceScore = m.optDouble("chain_coherence_score", 0.0),
-                accuracyScore = m.optDouble("accuracy_score", 0.0),
-                strengths = (0 until strengthsArr.length()).map { j -> strengthsArr.getString(j) },
-                weaknesses = (0 until weaknessesArr.length()).map { j -> weaknessesArr.getString(j) },
-                datasetScores = (0 until datasetArr.length()).map { j ->
-                    val ds = datasetArr.getJSONObject(j)
-                    DatasetScore(ds.optString("dataset", ""), ds.optDouble("score", 0.0))
-                }
-            )
+    private fun callGemini(apiKey: String, payload: String): String {
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=$apiKey"
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("content-type", "application/json")
+            .post(payload.toRequestBody("application/json".toMediaType()))
+            .build()
+        val response = client.newCall(request).execute()
+        if (!response.isSuccessful) {
+            val errBody = response.body?.string()?.take(300) ?: ""
+            throw Exception("API ${response.code}: $errBody")
         }
-
-        val chartsJson = json.optJSONArray("charts") ?: JSONArray()
-        val charts = (0 until chartsJson.length()).map { i ->
-            val c = chartsJson.getJSONObject(i)
-            val dataArr = c.optJSONArray("data") ?: JSONArray()
-            ChartData(
-                title = c.optString("title", ""),
-                unit = c.optString("unit", ""),
-                higherIsBetter = c.optBoolean("higher_is_better", true),
-                data = (0 until dataArr.length()).map { j ->
-                    val e = dataArr.getJSONObject(j)
-                    ChartEntry(e.optString("label", ""), e.optDouble("value", 0.0).toFloat())
-                }
-            )
-        }
-
-        val insightsArr = json.optJSONArray("insights") ?: JSONArray()
-        val insights = (0 until insightsArr.length()).map { i -> insightsArr.getString(i) }
-
-        return ClaudeAnalysisResult(summary, models, charts, insights)
+        val body = response.body?.string() ?: throw Exception("Empty response")
+        return JSONObject(body)
+            .getJSONArray("candidates")
+            .getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
     }
 }

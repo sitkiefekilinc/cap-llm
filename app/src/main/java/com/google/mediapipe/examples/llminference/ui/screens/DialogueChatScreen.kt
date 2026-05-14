@@ -32,7 +32,7 @@ fun DialogueChatScreen(modelName: String, onBack: () -> Unit) {
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(
-                    "Diyalog görünümü • ${results?.size ?: 0} mesaj",
+                    "Chat view • ${results?.size ?: 0} messages",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
                 )
@@ -46,12 +46,12 @@ fun DialogueChatScreen(modelName: String, onBack: () -> Unit) {
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        "$modelName için henüz diyalog yok.",
+                        "No dialogues yet for $modelName.",
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Önce Analiz çalıştırın.",
+                        "Run the analysis first.",
                         fontSize = 13.sp,
                         color = Color.Gray
                     )
@@ -73,7 +73,7 @@ fun DialogueChatScreen(modelName: String, onBack: () -> Unit) {
                 chains.forEach { (chainId, turns) ->
                     item {
                         ChatSectionDivider(
-                            "Zincir: $chainId • ${turns.size} tur • ${turns.firstOrNull()?.promptItem?.dataset.orEmpty()}"
+                            "Chain: $chainId • ${turns.size} turns • ${turns.firstOrNull()?.promptItem?.dataset.orEmpty()}"
                         )
                     }
                     items(turns) { turn ->
@@ -86,7 +86,7 @@ fun DialogueChatScreen(modelName: String, onBack: () -> Unit) {
 
                 if (standalones.isNotEmpty()) {
                     if (chains.isNotEmpty()) {
-                        item { ChatSectionDivider("Bağımsız Promptlar") }
+                        item { ChatSectionDivider("Standalone Prompts") }
                     }
                     items(standalones) { result ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -101,7 +101,7 @@ fun DialogueChatScreen(modelName: String, onBack: () -> Unit) {
         Button(
             onClick = onBack,
             modifier = Modifier.fillMaxWidth().padding(12.dp)
-        ) { Text("Geri") }
+        ) { Text("Back") }
     }
 }
 
@@ -201,9 +201,10 @@ private fun ModelBubble(result: PromptResult) {
             }
 
             result.promptItem.expected?.let { expected ->
-                val correct = result.output.contains(expected, ignoreCase = true)
+                val correct = result.codeCorrect
+                    ?: result.output.contains(expected, ignoreCase = true)
                 Text(
-                    text = "Beklenen: $expected  ${if (correct) "✓ Doğru" else "✗ Yanlış"}",
+                    text = "Expected: $expected  ${if (correct) "✓ Correct" else "✗ Wrong"}",
                     fontSize = 10.sp,
                     color = if (correct) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.SemiBold,

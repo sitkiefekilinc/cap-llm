@@ -29,12 +29,12 @@ fun ApiKeyScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            "Gemini API Anahtarı",
+            "Gemini API Key",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
         Text(
-            "Analiz sonuçları Google'ın sunucularında Gemini 3.1 Flash Lite ile işlenir. API anahtarınız yalnızca cihazda saklanır.",
+            "Analysis results are processed on Google's servers using Gemini 3.1 Flash Lite. Your API key is stored only on this device.",
             color = Color.Gray,
             fontSize = 13.sp
         )
@@ -45,7 +45,7 @@ fun ApiKeyScreen(onBack: () -> Unit) {
                 apiKey = it
                 saved = false
             },
-            label = { Text("API Anahtarı (AIza...)") },
+            label = { Text("API Key (AIza…)") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             visualTransformation = if (isVisible) VisualTransformation.None
@@ -53,14 +53,14 @@ fun ApiKeyScreen(onBack: () -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             trailingIcon = {
                 TextButton(onClick = { isVisible = !isVisible }) {
-                    Text(if (isVisible) "Gizle" else "Göster", fontSize = 11.sp)
+                    Text(if (isVisible) "Hide" else "Show", fontSize = 11.sp)
                 }
             }
         )
 
         if (saved) {
             Text(
-                "✓ Kaydedildi",
+                "✓ Saved",
                 color = Color(0xFF4CAF50),
                 fontWeight = FontWeight.SemiBold
             )
@@ -74,14 +74,14 @@ fun ApiKeyScreen(onBack: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             enabled = apiKey.isNotBlank()
         ) {
-            Text("Kaydet")
+            Text("Save")
         }
 
         OutlinedButton(
             onClick = onBack,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Geri")
+            Text("Back")
         }
     }
 }

@@ -14,5 +14,13 @@ data class PromptItem(
 data class PromptResult(
     val promptItem: PromptItem,
     val output: String,
-    val benchmark: BenchmarkResult
+    val benchmark: BenchmarkResult,
+    /**
+     * Whether the model's output is semantically correct for this prompt, as
+     * judged by an external Gemini call. Currently only populated for the
+     * `human_eval` dataset (Python code), where literal string match against
+     * the canonical solution is too strict. `null` means "not judged" — chart
+     * code falls back to the legacy substring check.
+     */
+    val codeCorrect: Boolean? = null
 )

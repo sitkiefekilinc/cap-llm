@@ -60,15 +60,15 @@ internal fun LoadingRoute(
             withContext(Dispatchers.IO) { InferenceModel.resetInstance(context) }
             withContext(Dispatchers.Main) { onModelLoaded() }
         } catch (e: ModelLoadFailException) {
-            engineError = e.localizedMessage ?: "Bilinmeyen hata"
+            engineError = e.localizedMessage ?: "Unknown error"
             withContext(Dispatchers.IO) {
                 val f = File(InferenceModel.modelPathFromUrl(context))
                 if (f.exists()) f.delete()
             }
         } catch (e: ModelSessionCreateFailException) {
-            engineError = e.localizedMessage ?: "Bilinmeyen hata"
+            engineError = e.localizedMessage ?: "Unknown error"
         } catch (e: Throwable) {
-            engineError = e.localizedMessage ?: "Bilinmeyen hata"
+            engineError = e.localizedMessage ?: "Unknown error"
         } finally {
             isLoadingEngine = false
         }
@@ -106,7 +106,7 @@ fun DownloadIndicator(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Model indiriliyor: $progress%",
+            text = "Downloading model: $progress%",
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(bottom = 8.dp)
         )
@@ -116,10 +116,10 @@ fun DownloadIndicator(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(onClick = onMoveToBackground) {
-                Text("Arka Plan")
+                Text("Background")
             }
             Button(onClick = onCancel) {
-                Text("İptal")
+                Text("Cancel")
             }
         }
     }
@@ -158,7 +158,7 @@ fun ErrorMessage(
             modifier = Modifier.padding(16.dp)
         )
         Button(onClick = onGoBack, modifier = Modifier.padding(top = 16.dp)) {
-            Text("Geri")
+            Text("Back")
         }
     }
 }

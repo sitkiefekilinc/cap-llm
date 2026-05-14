@@ -38,12 +38,12 @@ fun ComparisonScreen(
     ) {
         item {
             Text(
-                "Tüm Model Karşılaştırması",
+                "Compare All Models",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "${viewModel.models.size} model  ×  $totalPrompts prompt",
+                "${viewModel.models.size} models  ×  $totalPrompts prompts",
                 color = Color.Gray,
                 fontSize = 13.sp
             )
@@ -67,12 +67,12 @@ fun ComparisonScreen(
                             )
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text("Sıra ile çalışacak modeller:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("Models to run in order:", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                 Spacer(Modifier.height(4.dp))
                                 viewModel.models.forEachIndexed { i, model ->
                                     val cached = s.cachedModelNames.contains(model.name)
                                     Text(
-                                        "${i + 1}. ${model.name}" + if (cached) "  • kayıtlı" else "",
+                                        "${i + 1}. ${model.name}" + if (cached) "  • cached" else "",
                                         fontSize = 12.sp,
                                         color = if (cached) MaterialTheme.colorScheme.primary else Color.Unspecified
                                     )
@@ -80,7 +80,7 @@ fun ComparisonScreen(
                             }
                         }
                         Text(
-                            "Yeni çalıştırırsan modeller sırayla tüm prompt'ları çalıştıracak. Kayıtlıları kullanırsan yalnızca daha önce kaydedilmiş model sonuçları Gemini'ye gönderilir.",
+                            "Run fresh to execute all prompts sequentially across every model. Use cached to send only previously saved per-model results to Gemini.",
                             fontSize = 11.sp,
                             color = Color.Gray
                         )
@@ -88,7 +88,7 @@ fun ComparisonScreen(
                             onClick = { viewModel.runFresh() },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Prompt'ları tekrar çalıştır")
+                            Text("Run prompts again")
                         }
                         OutlinedButton(
                             onClick = { viewModel.useCached() },
@@ -96,9 +96,9 @@ fun ComparisonScreen(
                         ) {
                             Text(
                                 if (s.cachedModelNames.isNotEmpty())
-                                    "Önceki sonuçları kullan (${s.cachedModelNames.size} model)"
+                                    "Use previous results (${s.cachedModelNames.size} models)"
                                 else
-                                    "Önceki sonuçları kullan (kayıt yok)"
+                                    "Use previous results (none saved)"
                             )
                         }
                     }
@@ -138,16 +138,40 @@ fun ComparisonScreen(
                     }
                 }
 
-                ComparisonState.SendingToApi -> {
+                is ComparisonState.JudgingCode -> {
+                    val progress = if (s.total > 0) s.current.toFloat() / s.total else 0f
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Judging code answers with Gemini",
+                            fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(s.modelName,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text("${s.current} / ${s.total} code answers judged",
+                            fontSize = 12.sp, color = Color.Gray)
+                    }
+                }
+
+                is ComparisonState.SendingToApi -> {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(12.dp))
-                        Text("Gemini'ye gönderiliyor…", fontWeight = FontWeight.Medium)
+                        Text("Sending to Gemini…", fontWeight = FontWeight.Medium)
                         Text(
-                            "Karşılaştırmalı analiz yapılıyor",
+                            if (s.stage.isNotBlank()) s.stage else "Running comparative analysis",
                             fontSize = 12.sp,
                             color = Color.Gray
                         )
@@ -158,7 +182,7 @@ fun ComparisonScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(Modifier.height(8.dp))
-                        Text("Sonuç ekranına yönlendiriliyor…")
+                        Text("Redirecting to results…")
                     }
                 }
 
@@ -170,7 +194,7 @@ fun ComparisonScreen(
                         )
                     ) {
                         Text(
-                            "Hata: ${s.message}",
+                            "Error: ${s.message}",
                             modifier = Modifier.padding(16.dp),
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -180,7 +204,7 @@ fun ComparisonScreen(
                         onClick = { viewModel.reset() },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Tekrar Dene")
+                        Text("Retry")
                     }
                 }
             }
@@ -188,7 +212,7 @@ fun ComparisonScreen(
 
         item {
             OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-                Text("Geri")
+                Text("Back")
             }
         }
     }

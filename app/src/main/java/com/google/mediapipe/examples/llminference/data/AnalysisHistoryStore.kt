@@ -51,6 +51,7 @@ object AnalysisHistoryStore {
                     put("tps", r.benchmark.tps)
                     put("ramUsageDeltaMb", r.benchmark.ramUsageDeltaMb)
                     put("batteryDrop", r.benchmark.batteryDrop.toDouble())
+                    if (r.codeCorrect != null) put("codeCorrect", r.codeCorrect)
                 }
                 arr.put(obj)
             }
@@ -88,7 +89,9 @@ object AnalysisHistoryStore {
                     ramUsageDeltaMb = o.optLong("ramUsageDeltaMb"),
                     batteryDrop = o.optDouble("batteryDrop", 0.0).toFloat()
                 )
-                PromptResult(item, o.optString("output"), bench)
+                val codeCorrect = if (o.has("codeCorrect") && !o.isNull("codeCorrect"))
+                    o.optBoolean("codeCorrect") else null
+                PromptResult(item, o.optString("output"), bench, codeCorrect)
             }
         } catch (e: Exception) {
             Log.e(TAG, "load failed for $modelName: ${e.message}", e)
