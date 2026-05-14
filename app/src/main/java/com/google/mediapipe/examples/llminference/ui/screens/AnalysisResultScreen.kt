@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mediapipe.examples.llminference.data.*
+import com.google.mediapipe.examples.llminference.ui.components.charts.ComparisonCharts
 import com.google.mediapipe.examples.llminference.ui.components.charts.PromptResultCharts
 
 private val CHART_COLORS = listOf(
@@ -66,7 +67,12 @@ fun AnalysisResultScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("Özet", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    if (result.summary.bestOverall.isNotBlank() && result.summary.bestOverall != "-") {
+                    // "En İyi Model" yalnızca birden fazla modelin karşılaştırıldığı
+                    // analizlerde anlamlı; tek-model analizinde gizleniyor.
+                    if (result.models.size > 1 &&
+                        result.summary.bestOverall.isNotBlank() &&
+                        result.summary.bestOverall != "-"
+                    ) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "En İyi Model: ${result.summary.bestOverall}",
@@ -84,6 +90,22 @@ fun AnalysisResultScreen(
         result.charts.forEachIndexed { i, chart ->
             item {
                 AnalysisBarChart(chart = chart, barColor = CHART_COLORS[i % CHART_COLORS.size])
+            }
+        }
+
+        // Karşılaştırma grafikleri (yalnızca birden fazla model varsa)
+        if (result.models.size > 1) {
+            val perModelData = result.models
+                .mapNotNull { m ->
+                    PromptResultStore.results[m.name]
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { m.name to it }
+                }
+                .toMap()
+            if (perModelData.size > 1) {
+                item {
+                    ComparisonCharts(perModelResults = perModelData)
+                }
             }
         }
 
