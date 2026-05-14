@@ -28,6 +28,7 @@ import com.google.mediapipe.examples.llminference.data.PromptResultStore
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.ModelDownloadManager
+import com.google.mediapipe.examples.llminference.logic.Runtime
 import com.google.mediapipe.examples.llminference.ui.components.CapLlmsLogo
 
 @Composable
@@ -41,6 +42,7 @@ internal fun SelectionRoute(
     val context = LocalContext.current
     val isLoggedIn by HuggingFaceAuth.isLoggedIn.collectAsState()
     val downloadStates by ModelDownloadManager.states.collectAsState()
+    val isLiteRtSupported = InferenceModel.isLiteRtSupported()
 
     LazyColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -89,6 +91,7 @@ internal fun SelectionRoute(
             // status reflects the latest filesystem state after a download.
             val isDownloaded = InferenceModel.modelExistsFor(context, model)
             val downloadState = downloadStates[model.name] ?: ModelDownloadManager.State.Idle
+            val runtimeSupported = model.runtime != Runtime.LITERT_LM || isLiteRtSupported
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -148,7 +151,8 @@ internal fun SelectionRoute(
                                 InferenceModel.model = model
                                 onNavigateToChat()
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            enabled = runtimeSupported
                         ) {
                             Text("Chat", fontSize = 13.sp)
                         }
@@ -158,12 +162,22 @@ internal fun SelectionRoute(
                                 onNavigateToAnalysis()
                             },
                             modifier = Modifier.weight(1f),
+                            enabled = runtimeSupported,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary
                             )
                         ) {
                             Text("Analyze", fontSize = 13.sp)
                         }
+                    }
+
+                    if (!runtimeSupported) {
+                        Text(
+                            text = "This LiteRT-LM model is unsupported on this device ABI.",
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                        )
                     }
                     val hasDialogues = PromptResultStore.results.containsKey(model.name)
                     if (hasDialogues) {

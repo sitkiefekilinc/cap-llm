@@ -1,4 +1,4 @@
-package com.google.mediapipe.examples.llminference.logic
+﻿package com.google.mediapipe.examples.llminference.logic
 
 
 
@@ -7,6 +7,8 @@ import android.content.Context
 import android.net.Uri
 
 import android.os.BatteryManager
+
+import android.os.Build
 
 import android.os.Debug
 
@@ -62,9 +64,9 @@ import kotlin.coroutines.resume
 
 
 
-class ModelLoadFailException : Exception("Failed to load model")
+class ModelLoadFailException(message: String? = null) : Exception(message ?: "Failed to load model")
 
-class ModelSessionCreateFailException : Exception("Failed to create model session")
+class ModelSessionCreateFailException(message: String? = null) : Exception(message ?: "Failed to create model session")
 
 
 
@@ -72,7 +74,7 @@ class InferenceModel private constructor(context: Context) {
 
 
 
-    // ── MediaPipe backend ────────────────────────────────────────────────────
+    // â”€â”€ MediaPipe backend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private var llmInference: LlmInference? = null
 
@@ -80,7 +82,7 @@ class InferenceModel private constructor(context: Context) {
 
 
 
-    // ── LiteRT-LM backend ────────────────────────────────────────────────────
+    // â”€â”€ LiteRT-LM backend â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     private var liteRtEngine: Engine? = null
 
@@ -112,7 +114,7 @@ class InferenceModel private constructor(context: Context) {
 
 
 
-    // ── Engine / session creation ────────────────────────────────────────────
+    // â”€â”€ Engine / session creation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 
@@ -146,13 +148,18 @@ class InferenceModel private constructor(context: Context) {
 
             llmInference = LlmInference.createFromOptions(context, options)
 
-        } catch (e: Throwable) { throw ModelLoadFailException() }
+        } catch (e: Throwable) { throw ModelLoadFailException(e.message) }
 
     }
 
 
 
     private fun createLiteRTEngine(context: Context) {
+        if (!isLiteRtSupported()) {
+            val abis = Build.SUPPORTED_ABIS.joinToString(", ")
+            throw ModelLoadFailException("LiteRT-LM is not supported on this device ABI(s): $abis. Use an x86_64 or arm64-v8a device.")
+        }
+
 
         Log.d(TAG, "LiteRT-LM: creating EngineConfig, modelPath=${modelPath(context)}")
 
@@ -190,7 +197,7 @@ class InferenceModel private constructor(context: Context) {
 
             Log.e(TAG, "LiteRT-LM: engine init failed: ${e::class.simpleName} ${e.message}")
 
-            throw ModelLoadFailException()
+            throw ModelLoadFailException(e.message)
 
         }
 
@@ -224,7 +231,7 @@ class InferenceModel private constructor(context: Context) {
 
             llmInferenceSession = LlmInferenceSession.createFromOptions(engine, options)
 
-        } catch (e: Throwable) { throw ModelSessionCreateFailException() }
+        } catch (e: Throwable) { throw ModelSessionCreateFailException(e.message) }
 
     }
 
@@ -256,7 +263,7 @@ class InferenceModel private constructor(context: Context) {
 
             Log.e(TAG, "LiteRT-LM: conversation create failed: ${e::class.simpleName} ${e.message}")
 
-            throw ModelSessionCreateFailException()
+            throw ModelSessionCreateFailException(e.message)
 
         }
 
@@ -298,7 +305,7 @@ class InferenceModel private constructor(context: Context) {
 
 
 
-    // ── Memory measurement ────────────────────────────────────────────────────
+    // â”€â”€ Memory measurement â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 
@@ -336,7 +343,7 @@ class InferenceModel private constructor(context: Context) {
 
 
 
-    // ── Inference ────────────────────────────────────────────────────────────
+    // â”€â”€ Inference â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 
 
@@ -815,6 +822,11 @@ class InferenceModel private constructor(context: Context) {
 
         fun modelExists(context: Context): Boolean = File(modelPath(context)).exists()
 
+        fun isLiteRtSupported(): Boolean {
+            val supportedAbis = listOf("arm64-v8a", "x86_64")
+            return Build.SUPPORTED_ABIS.any { it in supportedAbis }
+        }
+
         fun modelExistsFor(context: Context, target: Model): Boolean {
             val urlFileName = Uri.parse(target.url).lastPathSegment ?: ""
             val downloaded = if (urlFileName.isNotEmpty())
@@ -829,3 +841,4 @@ class InferenceModel private constructor(context: Context) {
     }
 
 }
+
