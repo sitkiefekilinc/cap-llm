@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mediapipe.examples.llminference.data.*
+import com.google.mediapipe.examples.llminference.ui.components.charts.PromptResultCharts
 
 private val CHART_COLORS = listOf(
     Color(0xFF4CAF50),
@@ -86,13 +87,22 @@ fun AnalysisResultScreen(
             }
         }
 
-        // Model kartları
+        // Model kartları + grafikleri
         result.models.forEach { model ->
             item {
                 ModelAnalysisCard(
                     model = model,
                     onOpenDialogueChat = { onOpenDialogueChat(model.name) }
                 )
+            }
+            val perPromptResults = PromptResultStore.results[model.name].orEmpty()
+            if (perPromptResults.isNotEmpty()) {
+                item {
+                    PromptResultCharts(
+                        modelName = model.name,
+                        results = perPromptResults
+                    )
+                }
             }
         }
 
