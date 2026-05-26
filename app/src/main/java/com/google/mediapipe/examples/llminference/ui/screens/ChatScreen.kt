@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -17,13 +18,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +34,8 @@ import com.google.mediapipe.examples.llminference.data.ChatMessage
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.viewmodel.ChatViewModel
 import com.google.mediapipe.examples.llminference.viewmodel.UiState
+import com.google.mediapipe.examples.llminference.ui.theme.BrandBlue
+import com.google.mediapipe.examples.llminference.ui.theme.BrandPurple
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -40,16 +43,13 @@ internal fun ChatRoute(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current.applicationContext
-    // ViewModel Factory'ye context göndererek oluşturuyoruz
     val chatViewModel: ChatViewModel = viewModel(factory = ChatViewModel.getFactory(context))
 
-    // Ekran açıldığında modeli sıfırla/hazırla
     LaunchedEffect(Unit) {
         val inferenceModel = InferenceModel.getInstance(context)
         chatViewModel.resetInferenceModel(inferenceModel)
     }
 
-    // State'leri ViewModel'den çekiyoruz
     val uiState by chatViewModel.uiState.collectAsStateWithLifecycle()
     val isTextInputEnabled by chatViewModel.isTextInputEnabled.collectAsStateWithLifecycle()
 
@@ -58,15 +58,9 @@ internal fun ChatRoute(
         uiState = uiState,
         textInputEnabled = isTextInputEnabled,
         remainingTokens = chatViewModel.tokensRemaining,
-        resetTokenCount = {
-            chatViewModel.recomputeSizeInTokens("")
-        },
-        onSendMessage = { message ->
-            chatViewModel.sendMessage(message)
-        },
-        onChangedMessage = { message ->
-            chatViewModel.recomputeSizeInTokens(message)
-        },
+        resetTokenCount = { chatViewModel.recomputeSizeInTokens("") },
+        onSendMessage = { chatViewModel.sendMessage(it) },
+        onChangedMessage = { chatViewModel.recomputeSizeInTokens(it) },
         onClose = onClose
     )
 }
@@ -86,52 +80,79 @@ fun ChatScreen(
     val tokens by remainingTokens.collectAsStateWithLifecycle(initialValue = -1)
 
     Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Bottom
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Üst Bar
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        // ── Top bar ───────────────────────────────────────────────────────────
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
         ) {
-            Text(
-                text = "Model: ${InferenceModel.model.name}",
-                style = MaterialTheme.typography.titleSmall
-            )
-            Text(
-                text = if (tokens >= 0) "$tokens ${stringResource(R.string.tokens_remaining)}" else "",
-                style = MaterialTheme.typography.titleSmall
-            )
-            Row {
-                IconButton(
-                    onClick = {
-                        InferenceModel.getInstance(context).resetSession()
-                        uiState.clearMessages()
-                        resetTokenCount()
-                    },
-                    enabled = textInputEnabled
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Clear Chat")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(start = 8.dp)) {
+                    Text(
+                        InferenceModel.model.name.replace("_", " "),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (tokens >= 0) {
+                        Text(
+                            "$tokens tokens remaining",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-
-                IconButton(
-                    onClick = {
-                        InferenceModel.getInstance(context).close()
-                        uiState.clearMessages()
-                        resetTokenCount()
-                        onClose()
-                    },
-                    enabled = textInputEnabled
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close Chat")
+                Row {
+                    IconButton(
+                        onClick = {
+                            InferenceModel.getInstance(context).resetSession()
+                            uiState.clearMessages()
+                            resetTokenCount()
+                        },
+                        enabled = textInputEnabled
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Clear Chat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            InferenceModel.getInstance(context).close()
+                            uiState.clearMessages()
+                            resetTokenCount()
+                            onClose()
+                        },
+                        enabled = textInputEnabled
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Close Chat",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
         }
 
-        // Mesaj Listesi
+        // ── Message list ──────────────────────────────────────────────────────
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
             reverseLayout = true
         ) {
             items(uiState.messages) { chat ->
@@ -139,35 +160,76 @@ fun ChatScreen(
             }
         }
 
-        // Giriş Alanı
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // ── Input area ────────────────────────────────────────────────────────
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
         ) {
-            TextField(
-                value = userMessage,
-                onValueChange = {
-                    userMessage = it
-                    onChangedMessage(it)
-                },
-                modifier = Modifier.weight(1f).onFocusChanged {
-                    if (it.isFocused) onChangedMessage(userMessage)
-                },
-                label = { Text(stringResource(R.string.chat_label)) },
-                enabled = textInputEnabled,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-            )
-
-            IconButton(
-                onClick = {
-                    if (userMessage.isNotBlank()) {
-                        onSendMessage(userMessage)
-                        userMessage = ""
-                    }
-                },
-                enabled = textInputEnabled && (tokens > 0 || tokens == -1)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.AutoMirrored.Default.Send, contentDescription = "Send")
+                OutlinedTextField(
+                    value = userMessage,
+                    onValueChange = {
+                        userMessage = it
+                        onChangedMessage(it)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged {
+                            if (it.isFocused) onChangedMessage(userMessage)
+                        },
+                    placeholder = {
+                        Text(
+                            stringResource(R.string.chat_label),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            fontSize = 14.sp
+                        )
+                    },
+                    enabled = textInputEnabled,
+                    shape = RoundedCornerShape(22.dp),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        focusedBorderColor = BrandBlue.copy(alpha = 0.7f),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                    ),
+                    minLines = 1,
+                    maxLines = 4
+                )
+                IconButton(
+                    onClick = {
+                        if (userMessage.isNotBlank()) {
+                            onSendMessage(userMessage)
+                            userMessage = ""
+                        }
+                    },
+                    enabled = textInputEnabled && (tokens > 0 || tokens == -1) && userMessage.isNotBlank(),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (textInputEnabled && userMessage.isNotBlank()) BrandBlue
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Default.Send,
+                        contentDescription = "Send",
+                        modifier = Modifier.size(20.dp),
+                        tint = if (textInputEnabled && userMessage.isNotBlank())
+                            Color.White
+                        else
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                    )
+                }
             }
         }
     }
@@ -177,52 +239,77 @@ fun ChatScreen(
 @Composable
 fun ChatItem(chatMessage: ChatMessage) {
     val isUser = chatMessage.isFromUser
-    val backgroundColor = if (isUser) MaterialTheme.colorScheme.tertiaryContainer
-    else MaterialTheme.colorScheme.secondaryContainer
     val alignment = if (isUser) Alignment.End else Alignment.Start
-    val shape = if (isUser) RoundedCornerShape(20.dp, 4.dp, 20.dp, 20.dp)
-    else RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp)
+    val bubbleColor = if (isUser)
+        BrandBlue.copy(alpha = 0.22f)
+    else
+        MaterialTheme.colorScheme.surfaceVariant
+    val shape = if (isUser)
+        RoundedCornerShape(22.dp, 6.dp, 22.dp, 22.dp)
+    else
+        RoundedCornerShape(6.dp, 22.dp, 22.dp, 22.dp)
 
     Column(
         horizontalAlignment = alignment,
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth()
+        modifier = Modifier
+            .padding(horizontal = 4.dp, vertical = 3.dp)
+            .fillMaxWidth()
     ) {
         Text(
-            text = if (isUser) "User" else "Model",
+            text = if (isUser) "You" else "Model",
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(bottom = 2.dp)
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 3.dp)
         )
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = backgroundColor),
-            shape = shape,
-            modifier = Modifier.widthIn(max = 300.dp)
+        Box(
+            modifier = Modifier
+                .widthIn(max = 300.dp)
+                .background(bubbleColor, shape)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column {
                 if (chatMessage.isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = BrandBlue
+                    )
                 } else {
-                    Text(text = chatMessage.message)
-
-                    // Benchmark verilerini burada gösteriyoruz
+                    Text(
+                        text = chatMessage.message,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp
+                    )
                     chatMessage.benchmark?.let { bench ->
                         if (!isUser) {
                             Spacer(Modifier.height(8.dp))
-                            Divider(color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.2f))
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "${bench.ttftMs}ms | 🚀 ${"%.2f".format(bench.tps)} TPS",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.primary
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                             )
-                            if (bench.ramUsageDeltaMb > 0) {
+                            Spacer(Modifier.height(5.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
-                                    text = "RAM: +${bench.ramUsageDeltaMb}MB",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    "${bench.ttftMs}ms",
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
+                                    color = BrandPurple,
+                                    fontWeight = FontWeight.SemiBold
                                 )
+                                Text(
+                                    "${"%.1f".format(bench.tps)} TPS",
+                                    fontSize = 10.sp,
+                                    color = BrandBlue,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (bench.ramUsageDeltaMb > 0) {
+                                    Text(
+                                        "+${bench.ramUsageDeltaMb}MB",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }

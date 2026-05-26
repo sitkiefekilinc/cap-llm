@@ -22,31 +22,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.google.mediapipe.examples.llminference.R
 import com.google.mediapipe.examples.llminference.data.HuggingFaceAuth
+import com.google.mediapipe.examples.llminference.data.PromptResultStore
+import com.google.mediapipe.examples.llminference.logic.ModelDownloadManager
 import com.google.mediapipe.examples.llminference.ui.screens.*
 import com.google.mediapipe.examples.llminference.ui.theme.LLMInferenceTheme
 import com.google.mediapipe.examples.llminference.viewmodel.AnalysisViewModel
 import com.google.mediapipe.examples.llminference.viewmodel.ComparisonViewModel
 
-const val START_SCREEN           = "start_screen"
-const val LOAD_SCREEN            = "load_screen"
-const val CHAT_SCREEN            = "chat_screen"
-const val ANALYSIS_SCREEN        = "analysis_screen"
-const val ANALYSIS_RESULT_SCREEN = "analysis_result_screen"
-const val COMPARISON_SCREEN      = "comparison_screen"
-const val API_KEY_SCREEN         = "api_key_screen"
-const val DIALOGUES_SCREEN       = "dialogues_screen"
-const val DIALOGUE_CHAT_SCREEN   = "dialogue_chat_screen"
+const val START_SCREEN         = "start_screen"
+const val LOAD_SCREEN          = "load_screen"
+const val CHAT_SCREEN          = "chat_screen"
+const val ANALYSIS_SCREEN      = "analysis_screen"
+const val COMPARISON_SCREEN    = "comparison_screen"
+const val PROMPTS_SCREEN       = "prompts_screen"
+const val DIALOGUES_SCREEN     = "dialogues_screen"
+const val DIALOGUE_CHAT_SCREEN = "dialogue_chat_screen"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                PromptResultStore.initFromDisk(applicationContext)
+            }
+        }
+        ModelDownloadManager.resumeActiveDownloads(this)
         setContent {
             LLMInferenceTheme {
                 var nextDestinationAfterLoading by remember { mutableStateOf(CHAT_SCREEN) }
@@ -74,13 +84,17 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToComparison = {
                                         navController.navigate(COMPARISON_SCREEN)
                                     },
-                                    onNavigateToApiKey = {
-                                        navController.navigate(API_KEY_SCREEN)
+                                    onNavigateToPrompts = {
+                                        navController.navigate(PROMPTS_SCREEN)
                                     },
                                     onNavigateToDialogues = { modelName ->
                                         navController.navigate("$DIALOGUES_SCREEN/$modelName")
                                     }
                                 )
+                            }
+
+                            composable(PROMPTS_SCREEN) {
+                                PromptsPreviewScreen(onBack = { navController.popBackStack() })
                             }
 
                             composable(LOAD_SCREEN) {
@@ -95,11 +109,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             composable(CHAT_SCREEN) {
-                                ChatRoute(onClose = {
-                                    navController.navigate(START_SCREEN) {
-                                        popUpTo(CHAT_SCREEN) { inclusive = true }
-                                    }
-                                })
+                                ChatRoute(onClose = { navController.popBackStack() })
                             }
 
                             composable(ANALYSIS_SCREEN) {
@@ -113,20 +123,6 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate(START_SCREEN) {
                                             popUpTo(ANALYSIS_SCREEN) { inclusive = true }
                                         }
-                                    },
-                                    onResultReady = {
-                                        navController.navigate(ANALYSIS_RESULT_SCREEN) {
-                                            popUpTo(ANALYSIS_SCREEN) { inclusive = true }
-                                        }
-                                    }
-                                )
-                            }
-
-                            composable(ANALYSIS_RESULT_SCREEN) {
-                                AnalysisResultScreen(
-                                    onBack = { navController.popBackStack() },
-                                    onOpenDialogueChat = { modelName ->
-                                        navController.navigate("$DIALOGUE_CHAT_SCREEN/$modelName")
                                     }
                                 )
                             }
@@ -146,17 +142,8 @@ class MainActivity : ComponentActivity() {
                                 )
                                 ComparisonScreen(
                                     viewModel = comparisonViewModel,
-                                    onBack = { navController.popBackStack() },
-                                    onResultReady = {
-                                        navController.navigate(ANALYSIS_RESULT_SCREEN) {
-                                            popUpTo(COMPARISON_SCREEN) { inclusive = true }
-                                        }
-                                    }
+                                    onBack = { navController.popBackStack() }
                                 )
-                            }
-
-                            composable(API_KEY_SCREEN) {
-                                ApiKeyScreen(onBack = { navController.popBackStack() })
                             }
 
                             composable("$DIALOGUES_SCREEN/{modelName}") { backStackEntry ->

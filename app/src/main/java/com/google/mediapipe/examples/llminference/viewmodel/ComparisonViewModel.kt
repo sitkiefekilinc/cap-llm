@@ -9,8 +9,6 @@ import com.google.mediapipe.examples.llminference.data.*
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.Runtime
-import com.google.mediapipe.examples.llminference.network.ClaudeApiService
-import com.google.mediapipe.examples.llminference.network.CodeJudgeService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,9 +19,6 @@ import kotlinx.coroutines.withTimeout
 
 sealed class ComparisonState {
     object Idle : ComparisonState()
-    /** Initial gate: user picks fresh full run vs reusing whatever per-model
-     *  results are already cached. [cachedModelNames] lists which models have
-     *  data persisted from a previous run. */
     data class Choice(val cachedModelNames: List<String>) : ComparisonState()
     data class RunningModel(
         val modelName: String,
@@ -32,13 +27,7 @@ sealed class ComparisonState {
         val promptsDone: Int,
         val totalPrompts: Int
     ) : ComparisonState()
-    data class JudgingCode(
-        val modelName: String,
-        val current: Int,
-        val total: Int
-    ) : ComparisonState()
-    data class SendingToApi(val stage: String = "") : ComparisonState()
-    data class Done(val result: ClaudeAnalysisResult) : ComparisonState()
+    data class Done(val exportedModels: List<String>, val totalPrompts: Int) : ComparisonState()
     data class Error(val message: String) : ComparisonState()
 }
 
@@ -48,14 +37,10 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
     val state = _state.asStateFlow()
 
     val models = Model.entries
-    private val apiService = ClaudeApiService()
-    private val codeJudge = CodeJudgeService()
 
-    /** Called once by the screen on entry. Switches to the Choice state. */
     fun prepare() {
         if (_state.value is ComparisonState.Idle) {
-            val cached = models.filter { AnalysisHistoryStore.has(context, it.name) }
-                .map { it.name }
+            val cached = models.filter { AnalysisHistoryStore.has(context, it.name) }.map { it.name }
             _state.value = ComparisonState.Choice(cached)
         }
     }
@@ -80,6 +65,7 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                 )
 
                 val promptResults = mutableListOf<PromptResult>()
+                val emptyBench = BenchmarkResult(modelName = model.name)
                 try {
                     InferenceModel.model = model
                     val exists = withContext(Dispatchers.IO) { InferenceModel.modelExists(context) }
@@ -88,6 +74,8 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                     val inferenceModel = withContext(Dispatchers.IO) {
                         InferenceModel.resetInstance(context)
                     }
+                    val brokenChains = mutableSetOf<String>()
+                    var sessionBroken = false
 
                     prompts.forEachIndexed { promptIndex, promptItem ->
                         _state.value = ComparisonState.RunningModel(
@@ -97,23 +85,76 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                             promptsDone = promptIndex + 1,
                             totalPrompts = prompts.size
                         )
+
+                        if (sessionBroken) {
+                            promptResults.add(PromptResult(promptItem, "[SKIP]", emptyBench))
+                            return@forEachIndexed
+                        }
+
+                        val chainId = promptItem.chainId
+                        if (chainId != null && brokenChains.contains(chainId)) {
+                            promptResults.add(PromptResult(promptItem, "[SKIP]", emptyBench))
+                            return@forEachIndexed
+                        }
+
                         try {
                             val needsReset = promptItem.type == "standalone" || promptItem.chainPos == 1
                             if (needsReset) {
-                                withContext(Dispatchers.IO) { inferenceModel.resetSession() }
+                                withContext(Dispatchers.IO) {
+                                    inferenceModel.resetSession()
+                                    Thread.sleep(300)
+                                }
                             }
-                            val (output, benchmark) = withTimeout(120_000L) {
-                                inferenceModel.generateResponseWithAnswerSuspend(promptItem.prompt, context)
+                            // LiteRT: use timeout (session unrecoverable after cancel).
+                            // MediaPipe: no timeout — wait for onDone naturally (bounded by
+                            // setMaxTokens). Cancelling a MediaPipe generation leaves the session
+                            // in "previous invocation still processing" state for all later prompts.
+                            val (output, benchmark) = if (model.runtime == Runtime.LITERT_LM) {
+                                withTimeout(600_000L) {
+                                    withContext(Dispatchers.IO) {
+                                        inferenceModel.generateResponseWithAnswerSuspend(promptItem.prompt, context)
+                                    }
+                                }
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    inferenceModel.generateResponseWithAnswerSuspend(promptItem.prompt, context)
+                                }
                             }
-                            promptResults.add(PromptResult(promptItem, output, benchmark))
+                            val trimmed = if (output.length > 1500) output.take(1500) + "…" else output
+                            promptResults.add(PromptResult(promptItem, trimmed, benchmark))
                             if (model.runtime == Runtime.LITERT_LM) delay(500)
-                        } catch (_: Throwable) { /* skip failed prompt */ }
+                        } catch (e: Throwable) {
+                            android.util.Log.w("ComparisonViewModel", "Prompt ${promptIndex+1} failed for ${model.name}: ${e.message}")
+                            if (chainId != null) brokenChains.add(chainId)
+                            promptResults.add(PromptResult(promptItem, "[ERROR]", emptyBench))
+                            if (model.runtime == Runtime.LITERT_LM) {
+                                if (e is kotlinx.coroutines.TimeoutCancellationException ||
+                                    inferenceModel.isConversationCloseInProgress()) {
+                                    sessionBroken = true
+                                    android.util.Log.w("ComparisonViewModel", "LiteRT session unrecoverable for ${model.name}")
+                                } else {
+                                    withContext(Dispatchers.IO) { runCatching { inferenceModel.resetSession() } }
+                                }
+                            } else {
+                                withContext(Dispatchers.IO) { runCatching { inferenceModel.resetSession() } }
+                            }
+                        }
+
+                        // Her 5 promptta bir diske kaydet
+                        if ((promptIndex + 1) % 5 == 0 && promptResults.isNotEmpty()) {
+                            withContext(Dispatchers.IO) {
+                                AnalysisHistoryStore.save(context, model.name, promptResults.toList())
+                            }
+                        }
+                        // Her 10 promptta bir GC
+                        if ((promptIndex + 1) % 10 == 0) {
+                            System.gc()
+                            delay(800)
+                        }
                     }
 
                     if (promptResults.isNotEmpty()) {
                         allResults[model.name] = promptResults
-                        // human_eval answers are judged later, after all models
-                        // finish, so we batch all judging calls together.
                         withContext(Dispatchers.IO) {
                             AnalysisHistoryStore.save(context, model.name, promptResults)
                         }
@@ -135,45 +176,8 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                 return@launch
             }
 
-            val apiKey = ApiKeyManager.getApiKey(context)
-            val judgedAll = if (apiKey.isBlank()) allResults
-                            else judgeAllHumanEval(allResults, apiKey)
-
-            judgedAll.forEach { (name, res) ->
-                PromptResultStore.results[name] = res
-                withContext(Dispatchers.IO) { AnalysisHistoryStore.save(context, name, res) }
-            }
-            sendToJudge(judgedAll)
-        }
-    }
-
-    private suspend fun judgeAllHumanEval(
-        allResults: Map<String, List<PromptResult>>,
-        apiKey: String
-    ): Map<String, List<PromptResult>> {
-        return allResults.mapValues { (modelName, results) ->
-            val codeIdxs = results.withIndex()
-                .filter { it.value.promptItem.dataset == "human_eval" }
-            if (codeIdxs.isEmpty()) return@mapValues results
-            val verdicts = mutableMapOf<Int, Boolean>()
-            codeIdxs.forEachIndexed { i, indexed ->
-                _state.value = ComparisonState.JudgingCode(
-                    modelName = modelName,
-                    current = i + 1,
-                    total = codeIdxs.size
-                )
-                val correct = withContext(Dispatchers.IO) {
-                    codeJudge.judgeCode(
-                        apiKey,
-                        indexed.value.promptItem.prompt,
-                        indexed.value.output
-                    )
-                }
-                verdicts[indexed.index] = correct
-            }
-            results.mapIndexed { idx, r ->
-                if (verdicts.containsKey(idx)) r.copy(codeCorrect = verdicts[idx]) else r
-            }
+            allResults.forEach { (name, res) -> PromptResultStore.results[name] = res }
+            exportAndFinish(allResults)
         }
     }
 
@@ -190,28 +194,21 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                 return@launch
             }
             loaded.forEach { (name, res) -> PromptResultStore.results[name] = res }
-            sendToJudge(loaded)
+            exportAndFinish(loaded)
         }
     }
 
-    private suspend fun sendToJudge(results: Map<String, List<PromptResult>>) {
-        _state.value = ComparisonState.SendingToApi("Preparing…")
-        val apiKey = ApiKeyManager.getApiKey(context)
-        if (apiKey.isBlank()) {
-            _state.value = ComparisonState.Error("Gemini API key missing. Add it from Settings.")
-            return
+    private suspend fun exportAndFinish(results: Map<String, List<PromptResult>>) {
+        val exported = mutableListOf<String>()
+        var totalPrompts = 0
+        withContext(Dispatchers.IO) {
+            results.forEach { (modelName, res) ->
+                ResultExporter.export(context, modelName, res)
+                exported.add(modelName)
+                totalPrompts += res.size
+            }
         }
-        try {
-            val result = apiService.analyzeBenchmark(
-                apiKey = apiKey,
-                modelResults = results,
-                progress = { stage -> _state.value = ComparisonState.SendingToApi(stage) }
-            )
-            AnalysisResultStore.result = result
-            _state.value = ComparisonState.Done(result)
-        } catch (e: Exception) {
-            _state.value = ComparisonState.Error("API error: ${e.localizedMessage ?: "Unknown error"}")
-        }
+        _state.value = ComparisonState.Done(exported, totalPrompts)
     }
 
     fun reset() { _state.value = ComparisonState.Idle }

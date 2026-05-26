@@ -62,9 +62,9 @@ import kotlin.coroutines.resume
 
 
 
-class ModelLoadFailException : Exception("Failed to load model")
+class ModelLoadFailException(message: String = "Failed to load model") : Exception(message)
 
-class ModelSessionCreateFailException : Exception("Failed to create model session")
+class ModelSessionCreateFailException(message: String = "Failed to create model session") : Exception(message)
 
 
 
@@ -96,16 +96,31 @@ class InferenceModel private constructor(context: Context) {
 
     private var prefixApplied = false
 
+    // Daemon thread that closes a conversation after timeout cancellation.
+    // Because conversation.close() blocks until native inference completes,
+    // callers can check isConversationCloseInProgress() to detect a broken session.
+    @Volatile private var conversationCloseThread: Thread? = null
+
+    fun isConversationCloseInProgress(): Boolean = conversationCloseThread?.isAlive == true
+
 
 
     init {
 
-        if (modelExists(context)) {
+        val modelPath = modelPath(context)
+        val exists = modelExists(context)
+        Log.d(TAG, "Model '${model.name}' initialization: exists=$exists, path=$modelPath")
 
-            createEngine(context)
-
-            createSession()
-
+        if (!exists) {
+            Log.w(TAG, "Model file not found at: $modelPath. Expected at: ${model.path}")
+        } else {
+            try {
+                createEngine(context)
+                createSession()
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to create engine/session: ${e.message}", e)
+                throw e
+            }
         }
 
     }
@@ -132,11 +147,13 @@ class InferenceModel private constructor(context: Context) {
 
     private fun createMediaPipeEngine(context: Context) {
 
+        val modelPath = modelPath(context)
+        Log.d(TAG, "Creating MediaPipe engine with path: $modelPath")
         val options = LlmInference.LlmInferenceOptions.builder()
 
-            .setModelPath(modelPath(context))
+            .setModelPath(modelPath)
 
-            .setMaxTokens(1024)
+            .setMaxTokens(200)
 
             .apply { model.preferredBackend?.let { setPreferredBackend(it) } }
 
@@ -145,20 +162,29 @@ class InferenceModel private constructor(context: Context) {
         try {
 
             llmInference = LlmInference.createFromOptions(context, options)
+            Log.d(TAG, "MediaPipe engine created successfully")
 
-        } catch (e: Throwable) { throw ModelLoadFailException() }
+        } catch (e: Throwable) { 
+            Log.e(TAG, "MediaPipe engine creation failed: ${e.message}", e)
+            throw ModelLoadFailException("MediaPipe engine creation failed: ${e.message}")
+        }
 
     }
 
-
-
     private fun createLiteRTEngine(context: Context) {
 
-        Log.d(TAG, "LiteRT-LM: creating EngineConfig, modelPath=${modelPath(context)}")
+        val modelPath = modelPath(context)
+        Log.d(TAG, "LiteRT-LM: creating EngineConfig, modelPath=$modelPath, model=${model.name}")
+
+        // Qwen ve diğer LiteRT modelleri için optimized token limiti
+        val maxTokensForModel = when {
+            model.name.contains("QWEN", ignoreCase = true) -> 512
+            else -> 2048
+        }
 
         val config = EngineConfig(
 
-            modelPath = modelPath(context),
+            modelPath = modelPath,
 
             backend = Backend.CPU(),
 
@@ -166,7 +192,7 @@ class InferenceModel private constructor(context: Context) {
 
             audioBackend = null,
 
-            maxNumTokens = 2048,
+            maxNumTokens = maxTokensForModel,
 
             cacheDir = context.cacheDir.absolutePath
 
@@ -174,7 +200,7 @@ class InferenceModel private constructor(context: Context) {
 
         try {
 
-            Log.d(TAG, "LiteRT-LM: calling Engine(config)")
+            Log.d(TAG, "LiteRT-LM: calling Engine(config) with maxTokens=$maxTokensForModel")
 
             val engine = Engine(config)
 
@@ -182,15 +208,15 @@ class InferenceModel private constructor(context: Context) {
 
             engine.initialize()
 
-            Log.d(TAG, "LiteRT-LM: initialize() done")
+            Log.d(TAG, "LiteRT-LM: initialize() done successfully")
 
             liteRtEngine = engine
 
         } catch (e: Throwable) {
 
-            Log.e(TAG, "LiteRT-LM: engine init failed: ${e::class.simpleName} ${e.message}")
-
-            throw ModelLoadFailException()
+            Log.e(TAG, "LiteRT-LM: engine init failed: ${e::class.simpleName} ${e.message}", e)
+            val errorMsg = "LiteRT-LM Engine init failed for ${model.name}: ${e.javaClass.simpleName} - ${e.message}"
+            throw ModelLoadFailException(errorMsg)
 
         }
 
@@ -223,8 +249,12 @@ class InferenceModel private constructor(context: Context) {
         try {
 
             llmInferenceSession = LlmInferenceSession.createFromOptions(engine, options)
+            Log.d(TAG, "MediaPipe session created successfully")
 
-        } catch (e: Throwable) { throw ModelSessionCreateFailException() }
+        } catch (e: Throwable) { 
+            Log.e(TAG, "MediaPipe session creation failed: ${e.message}", e)
+            throw ModelSessionCreateFailException("MediaPipe session creation failed: ${e.message}")
+        }
 
     }
 
@@ -232,7 +262,11 @@ class InferenceModel private constructor(context: Context) {
 
     private fun createLiteRTConversation() {
 
-        val engine = liteRtEngine ?: return
+        val engine = liteRtEngine
+        if (engine == null) {
+            Log.w(TAG, "LiteRT-LM: Engine is null, cannot create conversation")
+            return
+        }
 
         val sampler = SamplerConfig(
 
@@ -246,7 +280,7 @@ class InferenceModel private constructor(context: Context) {
 
         try {
 
-            Log.d(TAG, "LiteRT-LM: creating conversation")
+            Log.d(TAG, "LiteRT-LM: creating conversation for model ${model.name}")
 
             liteRtConversation = engine.createConversation(ConversationConfig(samplerConfig = sampler))
 
@@ -254,9 +288,9 @@ class InferenceModel private constructor(context: Context) {
 
         } catch (e: Throwable) {
 
-            Log.e(TAG, "LiteRT-LM: conversation create failed: ${e::class.simpleName} ${e.message}")
-
-            throw ModelSessionCreateFailException()
+            Log.e(TAG, "LiteRT-LM: conversation create failed: ${e::class.simpleName} ${e.message}", e)
+            val errorMsg = "LiteRT-LM Conversation creation failed for ${model.name}: ${e.javaClass.simpleName} - ${e.message}"
+            throw ModelSessionCreateFailException(errorMsg)
 
         }
 
@@ -280,15 +314,39 @@ class InferenceModel private constructor(context: Context) {
 
             Runtime.LITERT_LM -> {
 
-                runCatching { liteRtConversation?.close() }
+                Log.d(TAG, "LiteRT-LM: Resetting session for ${model.name}")
+                // Must ensure the old conversation is fully closed before creating a new
+                // one — LiteRT allows only one conversation at a time.
+                // If a daemon thread is closing a previous conversation, wait briefly.
+                // Callers should check isConversationCloseInProgress() first and avoid
+                // calling resetSession() when the thread is still alive after a timeout.
+                conversationCloseThread?.let { t ->
+                    Log.d(TAG, "LiteRT-LM: Waiting for previous conversation close thread...")
+                    t.join(30_000L)
+                    conversationCloseThread = null
+                    Log.d(TAG, "LiteRT-LM: Previous conversation close thread done/timed-out")
+                }
 
+                try {
+                    liteRtConversation?.close()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Error closing conversation: ${e.message}")
+                }
                 liteRtConversation = null
 
-                System.gc()
+                try {
+                    System.gc()
+                    Thread.sleep(500)
+                } catch (e: InterruptedException) {
+                    Log.w(TAG, "Interrupted during GC/sleep: ${e.message}")
+                }
 
-                Thread.sleep(300)
-
-                createLiteRTConversation()
+                try {
+                    createLiteRTConversation()
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Failed to recreate conversation: ${e.message}", e)
+                    throw e
+                }
 
             }
 
@@ -477,11 +535,20 @@ class InferenceModel private constructor(context: Context) {
             Runtime.LITERT_LM -> {
 
                 val conversation = liteRtConversation
-
-                    ?: run { continuation.cancel(); return@suspendCancellableCoroutine }
+                if (conversation == null) {
+                    Log.w(TAG, "LiteRT-LM: Conversation is null, cannot generate response")
+                    continuation.cancel()
+                    return@suspendCancellableCoroutine
+                }
 
                 continuation.invokeOnCancellation {
-                    runCatching { conversation.close() }
+                    // close() can block while native inference is running — use a daemon
+                    // thread. Store the reference so resetSession() can join() it before
+                    // creating a new conversation (LiteRT allows only one at a time).
+                    val t = Thread { runCatching { conversation.close() } }
+                        .also { it.isDaemon = true }
+                    conversationCloseThread = t
+                    t.start()
                     liteRtConversation = null
                 }
 
@@ -491,6 +558,8 @@ class InferenceModel private constructor(context: Context) {
                 } else prompt
 
                 val fullResponse = StringBuilder()
+
+                Log.d(TAG, "LiteRT-LM: Sending message for ${model.name}, prompt length=${actualPrompt.length}")
 
                 conversation.sendMessageAsync(actualPrompt, object : MessageCallback {
 
@@ -520,6 +589,8 @@ class InferenceModel private constructor(context: Context) {
 
                         val genSec = (totalTime - firstTokenTime) / 1000.0
 
+                        Log.d(TAG, "LiteRT-LM: Response complete for ${model.name}, time=${totalTime}ms, tokens=${outputTokens}")
+
                         val benchmark = BenchmarkResult(
 
                             modelName = model.name, prompt = prompt,
@@ -544,7 +615,7 @@ class InferenceModel private constructor(context: Context) {
 
                     override fun onError(e: Throwable) {
 
-                        Log.e(TAG, "LiteRT-LM suspend error: ${e.message}")
+                        Log.e(TAG, "LiteRT-LM suspend error for ${model.name}: ${e.message}", e)
 
                         if (continuation.isActive) continuation.cancel()
 
@@ -654,12 +725,18 @@ class InferenceModel private constructor(context: Context) {
 
             Runtime.LITERT_LM -> {
 
-                val conversation = liteRtConversation ?: return null
+                val conversation = liteRtConversation
+                if (conversation == null) {
+                    Log.w(TAG, "LiteRT-LM: Conversation is null in generateResponseWithMetrics")
+                    return null
+                }
 
                 val actualPrompt = if (!prefixApplied && model.promptPrefix.isNotEmpty()) {
                     prefixApplied = true
                     model.promptPrefix + prompt
                 } else prompt
+
+                Log.d(TAG, "LiteRT-LM: Sending message in generateResponseWithMetrics for ${model.name}")
 
                 conversation.sendMessageAsync(actualPrompt, object : MessageCallback {
 
@@ -689,6 +766,8 @@ class InferenceModel private constructor(context: Context) {
 
                         val genSec = (totalTime - firstTokenTime) / 1000.0
 
+                        Log.d(TAG, "LiteRT-LM: Response done in generateResponseWithMetrics, time=${totalTime}ms")
+
                         onResult(BenchmarkResult(
 
                             modelName = model.name, prompt = prompt,
@@ -707,7 +786,9 @@ class InferenceModel private constructor(context: Context) {
 
                     }
 
-                    override fun onError(e: Throwable) { Log.e(TAG, "LiteRT-LM error: ${e.message}") }
+                    override fun onError(e: Throwable) { 
+                        Log.e(TAG, "LiteRT-LM error in generateResponseWithMetrics for ${model.name}: ${e.message}", e) 
+                    }
 
                 })
 
@@ -741,19 +822,38 @@ class InferenceModel private constructor(context: Context) {
 
     fun close() {
 
-        llmInferenceSession?.close()
+        Log.d(TAG, "Closing InferenceModel for ${model.name}")
 
-        llmInference?.close()
+        try {
+            llmInferenceSession?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing llmInferenceSession: ${e.message}")
+        }
 
-        runCatching { liteRtConversation?.close() }
+        try {
+            llmInference?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing llmInference: ${e.message}")
+        }
+
+        try {
+            liteRtConversation?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing liteRtConversation: ${e.message}")
+        }
 
         liteRtConversation = null
 
-        runCatching { liteRtEngine?.close() }
+        try {
+            liteRtEngine?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing liteRtEngine: ${e.message}")
+        }
 
         liteRtEngine = null
 
         instance = null
+        Log.d(TAG, "InferenceModel closed successfully")
 
     }
 
@@ -793,33 +893,31 @@ class InferenceModel private constructor(context: Context) {
 
 
 
-        fun modelPathFromUrl(context: Context): String {
+        private fun findModelFile(context: Context, urlFileName: String): File? {
+            if (urlFileName.isEmpty()) return null
+            // A valid model file must be at least 1 MB; zero-byte or truncated files are ignored.
+            fun File.isValidModel() = exists() && length() > 1_048_576L
 
-            val urlFileName = Uri.parse(model.url).lastPathSegment ?: ""
-
-            return if (urlFileName.isNotEmpty()) File(context.filesDir, urlFileName).absolutePath else ""
-
+            val externalDir = context.getExternalFilesDir(null)
+            if (externalDir != null) {
+                val f = File(externalDir, urlFileName)
+                if (f.isValidModel()) return f
+            }
+            val f = File(context.filesDir, urlFileName)
+            if (f.isValidModel()) return f
+            return null
         }
-
-
 
         fun modelPath(context: Context): String {
-
-            val downloadedPath = modelPathFromUrl(context)
-
-            return if (File(downloadedPath).exists()) downloadedPath else model.path
-
+            val urlFileName = Uri.parse(model.url).lastPathSegment ?: ""
+            return findModelFile(context, urlFileName)?.absolutePath ?: model.path
         }
-
-
 
         fun modelExists(context: Context): Boolean = File(modelPath(context)).exists()
 
         fun modelExistsFor(context: Context, target: Model): Boolean {
             val urlFileName = Uri.parse(target.url).lastPathSegment ?: ""
-            val downloaded = if (urlFileName.isNotEmpty())
-                File(context.filesDir, urlFileName).absolutePath else ""
-            return File(downloaded).exists() || File(target.path).exists()
+            return findModelFile(context, urlFileName) != null
         }
 
         fun closeIfExists() {
