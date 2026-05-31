@@ -82,7 +82,9 @@ fun ComparisonScreen(
                     is ComparisonState.Choice -> ComparisonChoicePanel(
                         models = viewModel.models,
                         cachedNames = s.cachedModelNames,
+                        canResume = s.canResume,
                         onRunFresh = { viewModel.runFresh() },
+                        onResume = { viewModel.resume() },
                         onUseCached = { viewModel.useCached() }
                     )
 
@@ -195,7 +197,9 @@ fun ComparisonScreen(
 private fun ComparisonChoicePanel(
     models: List<com.google.mediapipe.examples.llminference.logic.Model>,
     cachedNames: List<String>,
+    canResume: Boolean,
     onRunFresh: () -> Unit,
+    onResume: () -> Unit,
     onUseCached: () -> Unit
 ) {
     Card(
@@ -257,11 +261,26 @@ private fun ComparisonChoicePanel(
                 }
             }
 
-            Button(
-                onClick = onRunFresh,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(50)
-            ) { Text("Run all models fresh", fontWeight = FontWeight.SemiBold) }
+            if (canResume) {
+                Button(
+                    onClick = onResume,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50)
+                ) { Text("Complete remaining prompts", fontWeight = FontWeight.SemiBold) }
+
+                OutlinedButton(
+                    onClick = onRunFresh,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) { Text("Run all models fresh", fontWeight = FontWeight.SemiBold) }
+            } else {
+                Button(
+                    onClick = onRunFresh,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50)
+                ) { Text("Run all models fresh", fontWeight = FontWeight.SemiBold) }
+            }
 
             OutlinedButton(
                 onClick = onUseCached,

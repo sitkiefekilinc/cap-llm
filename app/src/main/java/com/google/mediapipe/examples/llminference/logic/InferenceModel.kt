@@ -149,11 +149,16 @@ class InferenceModel private constructor(context: Context) {
 
         val modelPath = modelPath(context)
         Log.d(TAG, "Creating MediaPipe engine with path: $modelPath")
+        // maxTokens is the *total* session budget (input + accumulated output).
+        // Multi-turn chain prompts reuse one session across turns, so a small
+        // budget (was 200) overflows the KV cache on the 2nd turn and the native
+        // generate call hangs deterministically. 1280 leaves room for several
+        // turns of Turkish history/grammar chains plus their answers.
         val options = LlmInference.LlmInferenceOptions.builder()
 
             .setModelPath(modelPath)
 
-            .setMaxTokens(200)
+            .setMaxTokens(1280)
 
             .apply { model.preferredBackend?.let { setPreferredBackend(it) } }
 

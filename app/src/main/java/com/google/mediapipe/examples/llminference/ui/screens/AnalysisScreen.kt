@@ -76,7 +76,9 @@ fun AnalysisScreen(
             when (val s = state) {
                 is AnalysisState.Choice -> ChoicePanel(
                     hasCached = s.hasCached,
+                    resumableCount = s.resumableCount,
                     onRunFresh = { viewModel.runFresh() },
+                    onResume = { viewModel.resume() },
                     onUseCached = { viewModel.useCached() },
                     onBack = onBack
                 )
@@ -233,7 +235,9 @@ private fun ProgressPanel(
 @Composable
 private fun ChoicePanel(
     hasCached: Boolean,
+    resumableCount: Int,
     onRunFresh: () -> Unit,
+    onResume: () -> Unit,
     onUseCached: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -260,11 +264,27 @@ private fun ChoicePanel(
                 lineHeight = 20.sp
             )
             Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = onRunFresh,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(50)
-            ) { Text("Run prompts again", fontWeight = FontWeight.Bold) }
+
+            if (resumableCount > 0) {
+                Button(
+                    onClick = onResume,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50)
+                ) { Text("Continue where it left off ($resumableCount left)", fontWeight = FontWeight.Bold) }
+
+                OutlinedButton(
+                    onClick = onRunFresh,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) { Text("Run all prompts again", fontWeight = FontWeight.SemiBold) }
+            } else {
+                Button(
+                    onClick = onRunFresh,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(50)
+                ) { Text("Run prompts again", fontWeight = FontWeight.Bold) }
+            }
 
             OutlinedButton(
                 onClick = onUseCached,
