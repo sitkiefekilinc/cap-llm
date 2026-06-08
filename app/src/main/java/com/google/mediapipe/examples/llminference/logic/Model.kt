@@ -47,11 +47,18 @@ data class Model(
             topP = 0.95f,
             runtime = Runtime.LITERT_LM
         )
-        val QWEN3_4B = Model(
-            name = "QWEN3_4B",
-            path = "/data/local/tmp/qwen3_4b_channelwise_int8_float32kv.litertlm",
-            url = "https://huggingface.co/litert-community/Qwen3-4B/resolve/main/qwen3_4b_channelwise_int8_float32kv.litertlm",
-            licenseUrl = "https://huggingface.co/litert-community/Qwen3-4B",
+        // Qwen3-0.6B — replaces the official Qwen3-4B build, whose 5.67 GB weights +
+        // float32 KV cache exceeded this class of device (≈3 GB usable RAM) and was
+        // OOM-killed during batch analysis. This keeps the same Qwen3 generation while
+        // fitting comfortably in memory. The official litert-community Qwen3 line has no
+        // mid-size (1.7B) build in a loadable format, and the community Qwen3.5-2B
+        // bundle is rejected by the released litert-lm runtime, so 0.6B is the largest
+        // app-loadable Qwen3 that runs reliably here.
+        val QWEN3_0_6B = Model(
+            name = "QWEN3_0_6B",
+            path = "/data/local/tmp/Qwen3-0.6B.litertlm",
+            url = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
+            licenseUrl = "https://huggingface.co/litert-community/Qwen3-0.6B",
             needsAuth = false,
             preferredBackend = null,
             thinking = false,
@@ -89,7 +96,7 @@ data class Model(
         val entries: List<Model> = listOf(
             GEMMA3_1B_IT_CPU,
             GEMMA_4_E2B_IT,
-            QWEN3_4B,
+            QWEN3_0_6B,
             DEEPSEEK_R1_DISTILL_QWEN_1_5_B,
             PHI_4_MINI_INSTRUCT
         )

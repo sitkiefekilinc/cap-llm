@@ -10,12 +10,14 @@ import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.Runtime
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed class AnalysisState {
     object Idle : AnalysisState()
@@ -81,10 +83,23 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
             val promptResults: List<PromptResult>
             try {
                 InferenceModel.model = model
-                val inferenceModel = withContext(Dispatchers.IO) {
+                // Model loading is a native call with no internal timeout. A heavy model
+                // (e.g. Qwen3-4B) can take minutes to build its first-run cache, and if it
+                // hangs — or the device lacks the memory to hold the weights — there is
+                // otherwise nothing to break the freeze, so the run sits at 0/100 forever.
+                // Run the load on a detachable job so a true hang surfaces as a recoverable
+                // error instead of locking the UI indefinitely.
+                val loadJob = async(Dispatchers.IO) {
                     if (freshEngine) InferenceModel.resetInstance(context)
                     else InferenceModel.getInstance(context)
                 }
+                val inferenceModel = withTimeoutOrNull(MODEL_LOAD_TIMEOUT_MS) { loadJob.await() }
+                    ?: run {
+                        loadJob.cancel()
+                        throw IllegalStateException(
+                            "model load timed out after ${MODEL_LOAD_TIMEOUT_MS / 1000}s — device may lack the memory to load this model"
+                        )
+                    }
                 promptResults = runPrompts(model, inferenceModel, prompts, existing)
             } catch (e: Throwable) {
                 _state.value = AnalysisState.Error("Model could not be loaded: ${e.localizedMessage ?: e::class.simpleName}")
@@ -303,6 +318,11 @@ class AnalysisViewModel(private val context: Context) : ViewModel() {
     companion object {
         // Recreate the on-device engine every N prompts to bound native memory.
         private const val RELOAD_EVERY = 20
+
+        // Upper bound for the (untimed) native model-load call. Generous enough for a
+        // heavy model's first-run cache build, but finite so a real hang becomes an
+        // error instead of an infinite freeze at 0/100.
+        private const val MODEL_LOAD_TIMEOUT_MS = 480_000L
 
         fun getFactory(context: Context) = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {

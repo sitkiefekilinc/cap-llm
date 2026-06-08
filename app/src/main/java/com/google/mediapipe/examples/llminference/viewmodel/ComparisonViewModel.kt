@@ -10,12 +10,14 @@ import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.Runtime
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed class ComparisonState {
     object Idle : ComparisonState()
@@ -105,9 +107,21 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                         return@forEachIndexed
                     }
 
-                    val inferenceModel = withContext(Dispatchers.IO) {
+                    // Native model load has no internal timeout; a heavy model (Qwen3-4B)
+                    // can hang or exhaust memory at load. Bound it so one stuck model
+                    // becomes a skipped model instead of freezing the whole comparison.
+                    val loadJob = async(Dispatchers.IO) {
                         InferenceModel.resetInstance(context)
                     }
+                    val inferenceModel = withTimeoutOrNull(MODEL_LOAD_TIMEOUT_MS) { loadJob.await() }
+                        ?: run {
+                            loadJob.cancel()
+                            android.util.Log.w(
+                                "ComparisonViewModel",
+                                "Model ${model.name} load timed out after ${MODEL_LOAD_TIMEOUT_MS / 1000}s — skipping"
+                            )
+                            return@forEachIndexed
+                        }
 
                     val promptResults = runPrompts(model, modelIndex, inferenceModel, prompts, existing)
 
@@ -349,6 +363,10 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
     companion object {
         // Recreate the on-device engine every N prompts to bound native memory.
         private const val RELOAD_EVERY = 20
+
+        // Upper bound for the (untimed) native model-load call so a stuck load becomes
+        // a skipped model instead of an infinite freeze.
+        private const val MODEL_LOAD_TIMEOUT_MS = 480_000L
 
         fun getFactory(context: Context) = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {

@@ -181,11 +181,12 @@ class InferenceModel private constructor(context: Context) {
         val modelPath = modelPath(context)
         Log.d(TAG, "LiteRT-LM: creating EngineConfig, modelPath=$modelPath, model=${model.name}")
 
-        // Qwen ve diğer LiteRT modelleri için optimized token limiti
-        val maxTokensForModel = when {
-            model.name.contains("QWEN", ignoreCase = true) -> 512
-            else -> 2048
-        }
+        // Total context budget; also bounds the KV cache the runtime grows during
+        // generation. All current LiteRT models are memory-safe at this budget (the
+        // Qwen3.5-2B build uses GatedDeltaNet linear attention, so it needs almost no
+        // KV cache; Gemma-4-E2B's KV is modest). The 5.67 GB float32-KV Qwen3-4B that
+        // forced a tiny per-model budget here has been removed.
+        val maxTokensForModel = 2048
 
         val config = EngineConfig(
 
