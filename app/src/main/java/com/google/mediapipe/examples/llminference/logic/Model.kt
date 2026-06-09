@@ -86,7 +86,14 @@ data class Model(
             url = "https://huggingface.co/litert-community/Phi-4-mini-instruct/resolve/main/Phi-4-mini-instruct_multi-prefill-seq_q8_ekv1280.task",
             licenseUrl = "",
             needsAuth = false,
-            preferredBackend = Backend.CPU,
+            // Phi-4-mini is the heaviest model here (3.8B, q8). On CPU its peak RSS is
+            // ~5.3 GB (per the litert-community README's S24 Ultra benchmark), which
+            // OOM-kills the process on this class of device. The GPU backend peaks at
+            // ~4.1 GB (~1.2 GB lower), so it's used here to keep Phi-4 loadable. If the
+            // device lacks a usable GPU/OpenCL delegate, engine creation throws a
+            // catchable ModelLoadFailException (surfaced as a recoverable error, not a
+            // native crash) — fall back to Backend.CPU in that case.
+            preferredBackend = Backend.GPU,
             thinking = false,
             temperature = 0.6f,
             topK = 40,
