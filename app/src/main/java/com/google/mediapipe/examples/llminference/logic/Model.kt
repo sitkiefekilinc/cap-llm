@@ -19,7 +19,12 @@ data class Model(
     val topP: Float,
     val runtime: Runtime = Runtime.MEDIAPIPE,
     val isDynamic: Boolean = false,
-    val promptPrefix: String = ""
+    val promptPrefix: String = "",
+    // Total context budget (input + output). Must not exceed the KV cache the
+    // model file was built with (ekv/kv_cache_max_len), or the native engine
+    // over-allocates and the generate call hangs/crashes. Defaults to 1280 to
+    // match the MediaPipe .task builds; LiteRT models override as needed.
+    val maxTokens: Int = 1280
 ) {
     companion object {
         val GEMMA3_1B_IT_CPU = Model(
@@ -45,7 +50,8 @@ data class Model(
             temperature = 1.0f,
             topK = 64,
             topP = 0.95f,
-            runtime = Runtime.LITERT_LM
+            runtime = Runtime.LITERT_LM,
+            maxTokens = 2048
         )
         // Qwen3-0.6B — replaces the official Qwen3-4B build, whose 5.67 GB weights +
         // float32 KV cache exceeded this class of device (≈3 GB usable RAM) and was
@@ -66,7 +72,8 @@ data class Model(
             topK = 40,
             topP = 0.95f,
             runtime = Runtime.LITERT_LM,
-            promptPrefix = "/no_think\n"
+            promptPrefix = "/no_think\n",
+            maxTokens = 2048
         )
         val DEEPSEEK_R1_DISTILL_QWEN_1_5_B = Model(
             name = "DEEPSEEK_R1_DISTILL_QWEN_1_5_B",
@@ -80,24 +87,28 @@ data class Model(
             topK = 40,
             topP = 0.7f
         )
+        // Phi-4-mini (3.8B). The official litert-community build ships only q8
+        // (~3.9 GB file, ~5.3 GB peak RSS on CPU / needs ~4.6 GB GPU buffers), which
+        // OOM-crashes this 8 GB-class device — at load on GPU, mid-generation on CPU.
+        // So we quantize it ourselves to int4 (dynamic_int4_block32) with litert-torch
+        // on Colab: 14.30 GiB → 2.02 GiB weights (7.1x), ~3 GB peak → fits. The result
+        // is a .litertlm (LiteRT-LM runtime, like Gemma-4/Qwen3) built with
+        // kv_cache_max_len=1280, so maxTokens stays 1280. Chat tokens baked into the
+        // bundle: <|user|>…<|end|> / <|assistant|>…<|end|>, stops <|end|>,<|endoftext|>.
+        // adb push the file to the path below. Conversion scripts: desktop/phi4_int4_*.
         val PHI_4_MINI_INSTRUCT = Model(
             name = "PHI_4_MINI_INSTRUCT",
-            path = "/data/local/tmp/Phi-4-mini-instruct_multi-prefill-seq_q8_ekv1280.task",
-            url = "https://huggingface.co/litert-community/Phi-4-mini-instruct/resolve/main/Phi-4-mini-instruct_multi-prefill-seq_q8_ekv1280.task",
+            path = "/data/local/tmp/phi4_int4_ekv1280_q4_block32_ekv1280.litertlm",
+            url = "https://huggingface.co/litert-community/Phi-4-mini-instruct/resolve/main/phi4_int4_ekv1280_q4_block32_ekv1280.litertlm",
             licenseUrl = "",
             needsAuth = false,
-            // Phi-4-mini is the heaviest model here (3.8B, q8). On CPU its peak RSS is
-            // ~5.3 GB (per the litert-community README's S24 Ultra benchmark), which
-            // OOM-kills the process on this class of device. The GPU backend peaks at
-            // ~4.1 GB (~1.2 GB lower), so it's used here to keep Phi-4 loadable. If the
-            // device lacks a usable GPU/OpenCL delegate, engine creation throws a
-            // catchable ModelLoadFailException (surfaced as a recoverable error, not a
-            // native crash) — fall back to Backend.CPU in that case.
-            preferredBackend = Backend.GPU,
+            preferredBackend = null,
             thinking = false,
             temperature = 0.6f,
             topK = 40,
-            topP = 1.0f
+            topP = 1.0f,
+            runtime = Runtime.LITERT_LM,
+            maxTokens = 1280
         )
 
         val entries: List<Model> = listOf(

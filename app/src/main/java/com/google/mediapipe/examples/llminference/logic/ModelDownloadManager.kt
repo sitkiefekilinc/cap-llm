@@ -66,6 +66,10 @@ object ModelDownloadManager {
     fun isFullyDownloaded(context: Context, modelName: String): Boolean {
         val ctx = context.applicationContext
         val model = Model.entries.find { it.name == modelName } ?: return false
+        // A model side-loaded via `adb push` to its fixed /data/local/tmp path
+        // counts as present (no HTTP download exists for it). This is how the
+        // self-quantized int4 Phi-4 .litertlm is delivered — see Model.kt.
+        File(model.path).let { if (it.exists() && it.length() > 1_048_576L) return true }
         val file = destFileFor(ctx, model) ?: return false
         if (!file.exists() || file.length() <= 1_048_576L) return false
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
