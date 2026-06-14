@@ -125,11 +125,7 @@ class InferenceModel private constructor(context: Context) {
 
     }
 
-
-
     // ── Engine / session creation ────────────────────────────────────────────
-
-
 
     private fun createEngine(context: Context) {
 
