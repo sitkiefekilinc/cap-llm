@@ -68,6 +68,7 @@ def model_label(stem):
         "GEMMA_4_E2B_IT":                 "Gemma-3n-E2B-IT",
         "QWEN3_0_6B":                     "Qwen3-0.6B",
         "PHI_4_MINI_INSTRUCT":            "Phi-4-mini-instruct",
+        "MEDGEMMA_1_5_4B_IT":             "MedGemma-1.5-4B-IT",
     }
     return alias.get(s, s.replace("_", " ").strip())
 

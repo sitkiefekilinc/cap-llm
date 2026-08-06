@@ -1,16 +1,3 @@
-# =============================================================================
-# Phi-4-mini -> int4  |  STEP 2: convert to int4 .tflite (+ reveal bundling API)
-# =============================================================================
-# Produces an int4 (dynamic_int4_block32) multi-prefill tflite for Phi-4-mini and
-# prints the bundling-API signatures so STEP 3 (.task / .litertlm packaging) can
-# be written exactly. Reuses kv_cache_max_len=1280 to match the app's MediaPipe
-# maxTokens. Subprocess output is captured+printed (this Colab hides raw stdout).
-#
-# RUNTIME: Runtime > Change runtime type > High-RAM (the bf16 checkpoint, ~8 GB,
-#          is loaded into CPU RAM during conversion). GPU not required.
-# This cell is slow: ~8 GB download + conversion. Let it run to completion.
-# =============================================================================
-
 import subprocess, sys, os
 
 def run(cmd, **kw):

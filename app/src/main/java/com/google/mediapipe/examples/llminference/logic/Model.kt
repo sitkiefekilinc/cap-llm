@@ -111,12 +111,39 @@ data class Model(
             maxTokens = 1280
         )
 
+        // MedGemma 1.5 4B-IT — Gemma-3 tabanlı, tıp alanına uyarlanmış model
+        // (Google HAI-DEF, Ocak 2026). Karşılaştırmadaki tek domain-specialized model:
+        // benchmark veri seti (gsm8k / human_eval / mmlu_stem / tr_benchmark) genel
+        // amaçlı olduğu için buradaki skorları uzmanlaşmanın genel yetenek üzerindeki
+        // maliyetini ölçer, tıbbi yeterliliğini değil — sonuçları o çerçevede yorumla.
+        //
+        // litert-community hazır int4 build'i kullanılıyor (kendimiz quantize etmeye
+        // gerek yok): q4_block32, ekv2048, 2.41 GiB. Aynı repoda 2.82 GiB'lik vision
+        // (SigLIP-400M) varyantı da var; EngineConfig.visionBackend şu an null olduğu
+        // için text-only olanı alıyoruz. HAI-DEF gated repo → needsAuth = true.
+        val MEDGEMMA_1_5_4B_IT = Model(
+            name = "MEDGEMMA_1_5_4B_IT",
+            path = "/data/local/tmp/medgemma-1.5-4b-it_q4_block32_ekv2048.litertlm",
+            url = "https://huggingface.co/litert-community/MedGemma-1.5-4B-IT/resolve/main/medgemma-1.5-4b-it_q4_block32_ekv2048.litertlm",
+            licenseUrl = "https://huggingface.co/litert-community/MedGemma-1.5-4B-IT",
+            needsAuth = true,
+            preferredBackend = null,
+            thinking = false,
+            temperature = 1.0f,
+            topK = 64,
+            topP = 0.95f,
+            runtime = Runtime.LITERT_LM,
+            maxTokens = 2048
+        )
+
+        /** Karşılaştırmaya giren modeller — batch analiz, comparison ve raporlar bunu kullanır. */
         val entries: List<Model> = listOf(
             GEMMA3_1B_IT_CPU,
             GEMMA_4_E2B_IT,
             QWEN3_0_6B,
             DEEPSEEK_R1_DISTILL_QWEN_1_5_B,
-            PHI_4_MINI_INSTRUCT
+            PHI_4_MINI_INSTRUCT,
+            MEDGEMMA_1_5_4B_IT
         )
     }
 }
