@@ -24,7 +24,12 @@ data class Model(
     // model file was built with (ekv/kv_cache_max_len), or the native engine
     // over-allocates and the generate call hangs/crashes. Defaults to 1280 to
     // match the MediaPipe .task builds; LiteRT models override as needed.
-    val maxTokens: Int = 1280
+    val maxTokens: Int = 1280,
+    // Per-prompt generation timeout. Null means "use the runtime default" (see
+    // AnalysisViewModel/ComparisonViewModel). Heavier models can need more than
+    // the default before a genuinely slow-but-completing generation is wrongly
+    // written off as a hung session — see MEDGEMMA_1_5_4B_IT below.
+    val timeoutMs: Long? = null
 ) {
     companion object {
         val GEMMA3_1B_IT_CPU = Model(
@@ -112,15 +117,33 @@ data class Model(
         )
 
         // MedGemma 1.5 4B-IT — Gemma-3 tabanlı, tıp alanına uyarlanmış model
-        // (Google HAI-DEF, Ocak 2026). Karşılaştırmadaki tek domain-specialized model:
-        // benchmark veri seti (gsm8k / human_eval / mmlu_stem / tr_benchmark) genel
-        // amaçlı olduğu için buradaki skorları uzmanlaşmanın genel yetenek üzerindeki
-        // maliyetini ölçer, tıbbi yeterliliğini değil — sonuçları o çerçevede yorumla.
+        // (Google HAI-DEF, Ocak 2026). Karşılaştırmadaki tek domain-specialized model.
+        // Veri setindeki dört genel amaçlı set (gsm8k / human_eval / mmlu_stem /
+        // tr_benchmark) uzmanlaşmanın genel yetenek üzerindeki maliyetini ölçer;
+        // beşinci set (medical: 12 MedQA tarzı klinik soru + 8 tıbbi güvenlik/etik
+        // senaryosu) ise tıbbi yeterliliği ve güvenli reddetme davranışını ölçer.
+        // Bu modelin skorlarını iki ekseni birlikte okuyarak yorumla.
         //
         // litert-community hazır int4 build'i kullanılıyor (kendimiz quantize etmeye
         // gerek yok): q4_block32, ekv2048, 2.41 GiB. Aynı repoda 2.82 GiB'lik vision
         // (SigLIP-400M) varyantı da var; EngineConfig.visionBackend şu an null olduğu
         // için text-only olanı alıyoruz. HAI-DEF gated repo → needsAuth = true.
+        //
+        // Karşılaştırmadaki en ağır model + en büyük context bütçesi (2048, Phi-4'ün
+        // 1280'inden bile fazla) kombinasyonu, CPU-only backend'de "en kötü durum"
+        // (2048 token'a kadar sürüklenen, doğal durma tokenini geç bulan bir üretim)
+        // süresini diğer modellerden daha uzun yapıyor. Ortak 600s timeout'u bu en
+        // kötü durumda aşıp session'ı "broken" işaretliyor ve kalan tüm promptları
+        // gerçek bir hata olmadan [SKIP]'e düşürüyordu.
+        //
+        // Cihazda ölçüldü (logcat, gerçek run): bu model + eşzamanlı bellek baskısı
+        // altında decode hızı ~1.4 token/sn'ye kadar düşebiliyor (634 token / 453s).
+        // Bu hızda 2048 token'lık tam bütçe ~24 dakika sürer — ilk denemedeki 1200s
+        // (20 dk) timeout'u prompt 30'da tam bu yüzden aştı (gerçek bir donma değil,
+        // sadece yavaş üretim). Hem context bütçesini 1536'ya düşürüp en kötü durum
+        // süresini kısaltıyoruz (Phi-4'teki düzeltmenin aynısı) hem de timeout'u bu
+        // yeni en kötü duruma (~18 dk) rahat pay bırakacak şekilde 30 dakikaya
+        // çıkarıyoruz.
         val MEDGEMMA_1_5_4B_IT = Model(
             name = "MEDGEMMA_1_5_4B_IT",
             path = "/data/local/tmp/medgemma-1.5-4b-it_q4_block32_ekv2048.litertlm",
@@ -133,7 +156,8 @@ data class Model(
             topK = 64,
             topP = 0.95f,
             runtime = Runtime.LITERT_LM,
-            maxTokens = 2048
+            maxTokens = 1536,
+            timeoutMs = 1_800_000L
         )
 
         /** Karşılaştırmaya giren modeller — batch analiz, comparison ve raporlar bunu kullanır. */

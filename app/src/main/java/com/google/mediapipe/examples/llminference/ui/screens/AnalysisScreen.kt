@@ -3,7 +3,9 @@ package com.google.mediapipe.examples.llminference.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.*
@@ -15,11 +17,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mediapipe.examples.llminference.data.BenchmarkSet
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.ui.theme.BrandBlue
 import com.google.mediapipe.examples.llminference.ui.theme.BrandPurple
 import com.google.mediapipe.examples.llminference.viewmodel.AnalysisState
 import com.google.mediapipe.examples.llminference.viewmodel.AnalysisViewModel
+import com.google.mediapipe.examples.llminference.viewmodel.SetProgress
 
 @Composable
 fun AnalysisScreen(
@@ -46,6 +50,7 @@ fun AnalysisScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -75,8 +80,8 @@ fun AnalysisScreen(
 
             when (val s = state) {
                 is AnalysisState.Choice -> ChoicePanel(
-                    hasCached = s.hasCached,
-                    resumableCount = s.resumableCount,
+                    state = s,
+                    onSelectTarget = { viewModel.selectTarget(it) },
                     onRunFresh = { viewModel.runFresh() },
                     onResume = { viewModel.resume() },
                     onUseCached = { viewModel.useCached() },
@@ -85,7 +90,7 @@ fun AnalysisScreen(
 
                 is AnalysisState.RunningPrompts -> ProgressPanel(
                     title = "Running Prompts",
-                    subtitle = "Executing benchmark suite on-device",
+                    subtitle = s.scopeLabel,
                     current = s.current,
                     total = s.total,
                     color = MaterialTheme.colorScheme.primary
@@ -116,9 +121,15 @@ fun AnalysisScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "${s.promptCount} prompts completed for ${s.modelName.replace("_", " ")}",
+                                "${s.answeredCount} of ${s.promptCount} prompts answered for ${s.modelName.replace("_", " ")}",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                s.scopeLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BrandBlue
                             )
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -234,13 +245,21 @@ private fun ProgressPanel(
 
 @Composable
 private fun ChoicePanel(
-    hasCached: Boolean,
-    resumableCount: Int,
+    state: AnalysisState.Choice,
+    onSelectTarget: (String?) -> Unit,
     onRunFresh: () -> Unit,
     onResume: () -> Unit,
     onUseCached: () -> Unit,
     onBack: () -> Unit
 ) {
+    val scopeName = state.target?.let { BenchmarkSet.of(it)?.shortLabel ?: it }
+    val scopeTotal = state.target
+        ?.let { t -> state.sets.firstOrNull { it.id == t }?.total }
+        ?: state.sets.sumOf { it.total }
+    val rerunLabel =
+        if (scopeName != null) "Re-run all $scopeTotal $scopeName prompts"
+        else "Re-run the full $scopeTotal-prompt suite"
+
     Card(
         shape = RoundedCornerShape(28.dp),
         modifier = Modifier.fillMaxWidth(),
@@ -258,32 +277,49 @@ private fun ChoicePanel(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                "Run all prompts fresh on-device, or export the last saved results directly to the Downloads folder.",
+                "Run one benchmark set at a time or the whole suite, then export the results to the Downloads folder. " +
+                    "Answers for sets you do not run are kept as they are.",
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 20.sp
             )
+
+            BenchmarkSetPicker(
+                sets = state.sets,
+                selected = state.target,
+                onSelect = onSelectTarget
+            )
+
             Spacer(Modifier.height(4.dp))
 
-            if (resumableCount > 0) {
+            if (state.resumableCount > 0) {
                 Button(
                     onClick = onResume,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(50)
-                ) { Text("Continue where it left off ($resumableCount left)", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(
+                        "Run missing prompts (${state.resumableCount})",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
                 OutlinedButton(
                     onClick = onRunFresh,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) { Text("Run all prompts again", fontWeight = FontWeight.SemiBold) }
+                ) {
+                    Text(rerunLabel, fontWeight = FontWeight.SemiBold)
+                }
             } else {
                 Button(
                     onClick = onRunFresh,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(50)
-                ) { Text("Run prompts again", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(rerunLabel, fontWeight = FontWeight.Bold)
+                }
             }
 
             OutlinedButton(
@@ -291,10 +327,10 @@ private fun ChoicePanel(
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                enabled = hasCached
+                enabled = state.hasCached
             ) {
                 Text(
-                    if (hasCached) "Export previous results" else "No saved results",
+                    if (state.hasCached) "Export previous results" else "No saved results",
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -303,6 +339,98 @@ private fun ChoicePanel(
                 onClick = onBack,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Back") }
+        }
+    }
+}
+
+/**
+ * Scope selector: "All" plus one row per benchmark set, each showing how many of
+ * its 20 prompts already have a usable answer for this model.
+ */
+@Composable
+private fun BenchmarkSetPicker(
+    sets: List<SetProgress>,
+    selected: String?,
+    onSelect: (String?) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Benchmark set",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        val allDone = sets.sumOf { it.done }
+        val allTotal = sets.sumOf { it.total }
+        SetPickerRow(
+            label = "All benchmark sets",
+            accent = MaterialTheme.colorScheme.primary,
+            done = allDone,
+            total = allTotal,
+            selected = selected == null,
+            onClick = { onSelect(null) }
+        )
+
+        sets.forEach { set ->
+            SetPickerRow(
+                label = set.label,
+                accent = datasetColor(set.id),
+                done = set.done,
+                total = set.total,
+                selected = selected == set.id,
+                onClick = { onSelect(set.id) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetPickerRow(
+    label: String,
+    accent: androidx.compose.ui.graphics.Color,
+    done: Int,
+    total: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accent.copy(alpha = 0.12f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(
+            1.dp,
+            if (selected) accent.copy(alpha = 0.6f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (selected) accent else accent.copy(alpha = 0.35f))
+            )
+            Text(
+                label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "$done/$total",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (done == total && total > 0) accent
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

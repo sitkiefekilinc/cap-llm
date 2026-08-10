@@ -1,9 +1,14 @@
 package com.google.mediapipe.examples.llminference.activities
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -38,19 +43,39 @@ import com.google.mediapipe.examples.llminference.ui.screens.*
 import com.google.mediapipe.examples.llminference.ui.theme.LLMInferenceTheme
 import com.google.mediapipe.examples.llminference.viewmodel.AnalysisViewModel
 import com.google.mediapipe.examples.llminference.viewmodel.ComparisonViewModel
+import com.google.mediapipe.examples.llminference.viewmodel.JudgeTarget
+import com.google.mediapipe.examples.llminference.viewmodel.JudgeViewModel
 
-const val START_SCREEN         = "start_screen"
-const val LOAD_SCREEN          = "load_screen"
-const val CHAT_SCREEN          = "chat_screen"
-const val ANALYSIS_SCREEN      = "analysis_screen"
-const val COMPARISON_SCREEN    = "comparison_screen"
-const val PROMPTS_SCREEN       = "prompts_screen"
-const val DIALOGUES_SCREEN     = "dialogues_screen"
-const val DIALOGUE_CHAT_SCREEN = "dialogue_chat_screen"
+const val START_SCREEN          = "start_screen"
+const val LOAD_SCREEN           = "load_screen"
+const val CHAT_SCREEN           = "chat_screen"
+const val ANALYSIS_SCREEN       = "analysis_screen"
+const val COMPARISON_SCREEN     = "comparison_screen"
+const val PROMPTS_SCREEN        = "prompts_screen"
+const val DIALOGUES_SCREEN      = "dialogues_screen"
+const val DIALOGUE_CHAT_SCREEN  = "dialogue_chat_screen"
+const val JUDGE_SCREEN          = "judge_screen"
+const val JUDGE_RESULT_SCREEN   = "judge_result_screen"
+const val API_KEY_SCREEN        = "api_key_screen"
 
 class MainActivity : ComponentActivity() {
+
+    // No-op callback: the foreground-service notification (BenchmarkKeepAliveService)
+    // is a "please don't close the app" reminder, not something the app depends on
+    // the user seeing — the OOM-priority protection it exists for applies regardless
+    // of whether this permission is granted. We ask once so the reminder is visible
+    // when possible.
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 PromptResultStore.initFromDisk(applicationContext)
@@ -89,8 +114,52 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onNavigateToDialogues = { modelName ->
                                         navController.navigate("$DIALOGUES_SCREEN/$modelName")
+                                    },
+                                    onNavigateToJudge = {
+                                        navController.navigate(JUDGE_SCREEN)
+                                    },
+                                    onNavigateToApiKey = {
+                                        navController.navigate(API_KEY_SCREEN)
                                     }
                                 )
+                            }
+
+                            // Scores results that already exist on disk — no
+                            // on-device inference, so the judge can be re-run
+                            // without repeating the benchmark.
+                            composable(JUDGE_SCREEN) {
+                                val context = LocalContext.current
+                                val judgeViewModel: JudgeViewModel = viewModel(
+                                    factory = JudgeViewModel.getFactory(context)
+                                )
+                                JudgeScreen(
+                                    modelName = JudgeTarget.modelName,
+                                    viewModel = judgeViewModel,
+                                    onShowResults = {
+                                        navController.navigate(JUDGE_RESULT_SCREEN) {
+                                            popUpTo(JUDGE_SCREEN) { inclusive = true }
+                                        }
+                                    },
+                                    onOpenApiKey = { navController.navigate(API_KEY_SCREEN) },
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+
+                            composable(JUDGE_RESULT_SCREEN) {
+                                AnalysisResultScreen(
+                                    onBack = {
+                                        navController.navigate(START_SCREEN) {
+                                            popUpTo(JUDGE_RESULT_SCREEN) { inclusive = true }
+                                        }
+                                    },
+                                    onOpenDialogueChat = { modelName ->
+                                        navController.navigate("$DIALOGUE_CHAT_SCREEN/$modelName")
+                                    }
+                                )
+                            }
+
+                            composable(API_KEY_SCREEN) {
+                                ApiKeyScreen(onBack = { navController.popBackStack() })
                             }
 
                             composable(PROMPTS_SCREEN) {

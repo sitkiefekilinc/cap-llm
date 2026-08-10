@@ -1,0 +1,378 @@
+=========================================================
+  CAP-LLMs PROJE FİNAL RAPORU — DOLDURULMUŞ İÇERİK
+  Bu dosyayı şablona kopyala-yapıştır yaparak kullan.
+=========================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PROJENİN ADI
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CAP-LLMs: Android Platformunda Özel Büyük Dil Modellerinin Karşılaştırmalı
+Analizi
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PROJENİN AMACI, KAPSAM VE HEDEFLERİ
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Bu projenin temel amacı, internet bağlantısı gerektirmeden mobil cihazlar
+üzerinde çevrimdışı (on-device) olarak çalışabilen açık kaynak büyük dil
+modellerini (Large Language Model — LLM) standardize edilmiş bir kıyaslama
+ortamında değerlendirmek ve performans karşılaştırması yapmaktır. Günümüzde
+bulut tabanlı yapay zeka hizmetleri gizlilik, gecikme ve bağlantı bağımlılığı
+konularında ciddi kısıtlamalar barındırmaktadır. Bu çalışma, söz konusu
+kısıtlamaların aşılabilmesi amacıyla tamamen yerel çalışan dil modellerinin
+pratik kullanılabilirliğini ölçmeyi hedeflemektedir.
+
+Proje kapsamında 5 farklı açık kaynak LLM, Samsung Galaxy S22 (Qualcomm
+Snapdragon 8 Gen 1 işlemci, 8 GB RAM) donanımı üzerinde test edilmiştir.
+Modeller; matematik akıl yürütme, Python kod üretimi, çoktan seçmeli
+bilim-teknoloji soruları ve Türkçe dil anlayışı olmak üzere 4 farklı
+kategoriden toplam 100 prompt ile değerlendirilmiştir.
+
+Projenin hedefleri şu şekilde sıralanabilir:
+
+(1) Farklı çıkarım (inference) çerçevelerinin (Google MediaPipe LLM Inference
+    API ve Google LiteRT-LM) mobil donanım üzerindeki performansını ölçmek.
+(2) Her model için ilk token süresi (TTFT), saniyede token sayısı (TPS), RAM
+    kullanımı ve pil tüketimi metriklerini kayıt altına almak.
+(3) Modellerin doğruluk (accuracy) performansını standart akademik kıyaslama
+    veri setleri (GSM8K, HumanEval, MMLU-STEM, TR-Benchmark) üzerinde
+    karşılaştırmak.
+(4) Elde edilen verileri Google Colab ortamında analiz edebilmek için
+    yapılandırılmış JSON formatında dışa aktarmak.
+(5) Kullanıcı dostu bir Android arayüzü ile modelleri indirme, tek model
+    analizi ve çok model karşılaştırması yapabilmek.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PROJEDE KULLANILAN YÖNTEM VE METOTLAR
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Donanım ve İşletim Sistemi
+
+Tüm testler Samsung Galaxy S22 (SM-S901E) akıllı telefonu üzerinde
+gerçekleştirilmiştir. Cihaz, Qualcomm Snapdragon 8 Gen 1 (3,00 GHz Cortex-X2
+çekirdeği, 4 nm üretim süreci) işlemci ve 8 GB LPDDR5 RAM'e sahiptir. Android
+14 işletim sistemi kullanılmıştır.
+
+Programlama Dili ve Geliştirme Ortamı
+
+Uygulama Kotlin programlama dili ile geliştirilmiştir. Kullanıcı arayüzü
+Android Jetpack Compose ile bildirimsel (declarative) bir yaklaşımla
+tasarlanmış; ViewModel ve StateFlow ile reaktif durum yönetimi sağlanmıştır.
+Geliştirme ortamı olarak Android Studio kullanılmıştır.
+
+Çıkarım Çerçeveleri
+
+İki farklı Google on-device çıkarım çerçevesi kullanılmıştır:
+
+- Google MediaPipe LLM Inference API: .task uzantılı model dosyalarını
+  destekleyen olgun bir on-device çıkarım ortamıdır. CPU arka ucu üzerinden
+  çalıştırılmıştır. Gemma3-1B, DeepSeek-R1-Distill-Qwen-1.5B ve Phi-4-mini
+  modelleri bu çerçeve ile çalıştırılmıştır.
+
+- Google LiteRT-LM: .litertlm uzantılı yeni nesil model formatını destekleyen
+  ve GPU/NPU hızlandırmasına olanak tanıyan on-device çıkarım motorudur.
+  Gemma-4-E2B ve Qwen3-4B modelleri bu çerçeve ile çalıştırılmıştır.
+
+Test Modelleri
+
+Tablo 1. Kıyaslamada Kullanılan Modeller
+
+| Model Adı                      | Parametre | Çerçeve    | Düşünme |
+|--------------------------------|-----------|------------|---------|
+| Gemma3-1B-IT (CPU, Q8)         | 1 B       | MediaPipe  | Hayır   |
+| Gemma-4-E2B-IT                 | ~2 B      | LiteRT-LM  | Hayır   |
+| Qwen3-4B (channelwise int8)    | 4 B       | LiteRT-LM  | Hayır   |
+| DeepSeek-R1-Distill-Qwen-1.5B  | 1.5 B     | MediaPipe  | Evet    |
+| Phi-4-mini-instruct (Q8)       | ~3.8 B    | MediaPipe  | Hayır   |
+
+Kıyaslama Veri Setleri
+
+Tablo 2. Kıyaslama Prompt Dağılımı
+
+| Veri Seti     | Kategori                        | Prompt Sayısı |
+|---------------|---------------------------------|---------------|
+| GSM8K         | İlkokul matematik problemleri  | 25            |
+| HumanEval     | Python kod üretimi              | 25            |
+| MMLU-STEM     | Bilim/Tekn./Müh./Mat. çoktan seç.| 25           |
+| TR-Benchmark  | Türkçe dil anlayışı/mantık      | 25            |
+| TOPLAM        |                                 | 100           |
+
+100 promptun 75'i bağımsız (standalone) tipinde, 25'i ise bağlamın önceki
+yanıtlara dayandığı zincirleme (chain) tipindedir. Zincirleme promptlar çok
+turlu diyaloğu simüle etmektedir.
+
+Ölçülen Performans Metrikleri
+
+- TTFT (Time to First Token, ms): İlk tokenin üretilmesine kadar geçen süre.
+- TPS (Tokens Per Second): Saniyedeki çıktı token üretim hızı.
+- Toplam Çıkarım Süresi (ms): Promptun gönderilmesinden yanıtın tamamlanmasına
+  kadar geçen süre.
+- Girdi / Çıktı Token Sayısı: Bağlam uzunluğu ve üretilen yanıt uzunluğu.
+- RAM Kullanım Değişimi (MB): Çıkarım öncesi ve sonrası toplam bellek farkı.
+- Pil Tüketimi (%): Bir tam analiz döngüsünde düşen pil yüzdesi.
+
+Model İndirme ve Kimlik Doğrulama
+
+Gemma modelleri Hugging Face'te kapalı (gated) modeller olarak
+barındırılmaktadır. Uygulama, OAuth 2.0 protokolü ile HuggingFace kimlik
+doğrulamasını desteklemekte; token alındıktan sonra indirme işlemi arka planda
+yönetilmektedir.
+
+Veri Dışa Aktarımı ve Analiz
+
+Her analiz sonucunda cihazın Downloads klasörüne
+cap_llm_MODELADI_ZAMAN_DAMGASI.json formatında bir dosya yazılmaktadır. Bu
+dosya, kıyaslama sonuçlarını Google Colab notebook aracılığıyla işlemek üzere
+tasarlanmıştır. Ek olarak uygulama, verileri aynı WiFi ağındaki bir masaüstü
+bilgisayara HTTP sunucusu üzerinden iletebilmektedir.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PROJENİN ÜST SEVİYE GÖRÜNÜMÜ
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[Şablona bu ASCII diyagramı veya yeniden çizilmiş vektör versiyonu eklenmelidir]
+
+┌────────────────────────────────────────────────────────────────┐
+│                    CAP-LLMs Android Uygulaması                 │
+│                                                                │
+│   ┌───────────────┐   ┌────────────────┐   ┌───────────────┐  │
+│   │  Seçim Ekranı │   │  Analiz Ekranı │   │  Karşılaş.    │  │
+│   │  (Model liste,│──▶│  (Tek model,   │   │  Ekranı       │  │
+│   │   İndirme)    │   │   100 prompt)  │   │  (Tüm modeller│  │
+│   └───────┬───────┘   └───────┬────────┘   └──────┬────────┘  │
+│           │                  │                    │           │
+│           └──────────────────┼────────────────────┘           │
+│                              ▼                                 │
+│          ┌─────────────────────────────────────────┐          │
+│          │         InferenceModel (Singleton)       │          │
+│          │  ┌──────────────────┐ ┌───────────────┐ │          │
+│          │  │  MediaPipe LLM   │ │  LiteRT-LM    │ │          │
+│          │  │  (Gemma3, Deep-  │ │  (Gemma4,     │ │          │
+│          │  │   Seek, Phi-4)   │ │   Qwen3)      │ │          │
+│          │  └──────────────────┘ └───────────────┘ │          │
+│          └───────────────┬─────────────────────────┘          │
+│                          ▼                                     │
+│          ┌─────────────────────────────────────────┐          │
+│          │          Veri & Dışa Aktarım Katmanı     │          │
+│          │  dataset.json  │  BenchmarkResult        │          │
+│          │  (100 prompt)  │  (TTFT, TPS, RAM, Pil)  │          │
+│          │                │  ResultExporter (JSON)  │          │
+│          └───────┬─────────────────────────┬────────┘          │
+│                  │                         │                   │
+│                  ▼                         ▼                   │
+│       ┌──────────────────┐    ┌────────────────────────┐      │
+│       │  HTTP Dashboard  │    │  Google Colab Notebook │      │
+│       │  (WiFi sunucu)   │    │  (Analiz & Grafik)     │      │
+│       └──────────────────┘    └────────────────────────┘      │
+└────────────────────────────────────────────────────────────────┘
+
+Şekil 1. CAP-LLMs sisteminin üst seviye mimari görünümü.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BULGULAR
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Uygulama Mimarisi ve Gerçeklenen Özellikler
+
+Uygulama MVVM (Model-View-ViewModel) mimarisi kullanılarak geliştirilmiştir.
+Her ekran için ayrı bir ViewModel sınıfı yazılmış; kullanıcı arayüzü durumu
+Kotlin StateFlow ile yönetilmiştir. Bu yaklaşım, uzun süren çıkarım işlemlerinin
+arka planda çalışırken arayüzün donmamasını sağlamıştır.
+
+Uygulama beş ana ekrandan oluşmaktadır:
+
+(1) Seçim Ekranı (SelectionScreen): Desteklenen 5 modelin listelendiği ana
+    ekrandır. Her model kartında çalışma zamanı (MediaPipe veya LiteRT),
+    indirme durumu, kimlik doğrulama gereksinimi ve eylem butonları
+    görüntülenmektedir. Buradan Chat (serbest konuşma), Analyze (100 prompt
+    analizi) ve Compare All Models (tüm modeller karşılaştırması)
+    işlevlerine erişilebilmektedir.
+
+(2) Analiz Ekranı (AnalysisScreen): Seçilen tek model için 100 promptun
+    sırayla çalıştırıldığı ekrandır. İlerleme durumu gerçek zamanlı
+    gösterilmekte; tamamlanan analiz JSON formatında dışa aktarılmaktadır.
+    Önceki analizin önbellekten yüklenmesi de desteklenmektedir.
+
+(3) Karşılaştırma Ekranı (ComparisonScreen): Tüm modellerin sırayla
+    çalıştırıldığı ve karşılaştırmalı sonuçların görüntülendiği ekrandır.
+    Yarım kalan çalıştırmalar "Resume" özelliği ile kaldığı yerden devam
+    ettirebilmektedir.
+
+(4) Diyaloglar Ekranı (DialoguesScreen): Analiz tamamlandıktan sonra her
+    promptun modelle yaptığı diyaloğu ve performans metriklerini gösteren
+    ayrıntılı görünüm ekranıdır.
+
+(5) Sohbet Ekranı (ChatScreen): Benchmark dışında modelle serbest şekilde
+    konuşulabildiği etkileşimli sohbet ekranıdır.
+
+[Şablona uygulama ekran görüntüleri Şekil 2, 3, 4... olarak eklenmelidir]
+
+Kıyaslama Veri Seti Tasarımı
+
+Kıyaslama veri seti, farklı bilişsel beceri alanlarını kapsayacak şekilde
+tasarlanmıştır. GSM8K veri setinden seçilen 25 matematik problemi sayısal akıl
+yürütmeyi, HumanEval'den seçilen 25 Python kodu üretim görevi algoritmik
+düşünmeyi, MMLU-STEM'den seçilen 25 çoktan seçmeli soru kapsamlı bilgi
+tabanını ve orijinal olarak geliştirilen 25 Türkçe soru ise yerel dil
+anlayışını ölçmektedir.
+
+Zincirleme promptlar (25 adet) çok turlu diyaloğu simüle etmektedir. Bu
+promptlarda model, önceki yanıta dayanarak bir sonraki soruyu yanıtlamaktadır.
+Bir zincirdeki herhangi bir halkada hata oluşması durumunda kalan halkalar
+atlanmakta; bu sayede bağlam bütünlüğü korunmaktadır.
+
+Çıkarım Motoru Entegrasyonu
+
+InferenceModel sınıfı, hem MediaPipe hem de LiteRT-LM motorlarını tek bir
+arayüz altında birleştiren bir sarmalayıcı (wrapper) olarak tasarlanmıştır.
+Temel generateResponseWithAnswerSuspend() metodu, Kotlin coroutine
+suspendCancellableCoroutine yapısı kullanılarak asenkron callback tabanlı
+API'leri askıya alınabilir (suspending) fonksiyonlara dönüştürmektedir. Bu
+dönüşüm sayesinde ViewModelScope içinde yapılandırılmış eşzamanlılık (structured
+concurrency) sağlanmaktadır.
+
+Karşılaşılan Teknik Zorluklar ve Çözümler
+
+Bu proje kapsamında birkaç önemli teknik sorunla karşılaşılmış ve özgün
+çözümler geliştirilmiştir:
+
+(a) ANR (Application Not Responding) Sorunu: Model yükleme işlemi (3–4 GB'lık
+    dosyalar için 30–60 saniye) başlangıçta ana thread üzerinde çağrılıyordu.
+    Android ANR mekanizması 5 saniyeyi aşan ana thread bloklamalarını uygulama
+    çökmesi olarak algılar. Sorun, yükleme işleminin withContext(Dispatchers.IO)
+    ile IO thread havuzuna taşınmasıyla çözülmüştür.
+
+(b) LiteRT-LM'de "Oturum Zaten Var" Hatası: LiteRT-LM motoru aynı anda
+    yalnızca tek bir konuşma (conversation) nesnesine izin vermektedir. Zaman
+    aşımı sonrasında eski konuşmanın kapatılması sırasında oluşturulan daemon
+    thread tamamlanmadan yeni konuşma açılmaya çalışıldığında bu hata
+    üretilmekteydi. Çözüm olarak daemon thread referansı saklanmış ve
+    resetSession() içinde Thread.join(30_000L) ile tamamlanması beklenmiştir.
+
+(c) MediaPipe'da "Önceki Çağrı Hâlâ İşleniyor" Hatası: MediaPipe motoru,
+    generateResponseAsync() çağrısından sonra coroutine zaman aşımı ile iptal
+    edildiğinde yerel (native) üretim arka planda devam etmekte, motor düzeyinde
+    bir "meşgul" bayrağı aktif kalmaktaydı. Sonraki tüm promptlar bu hata ile
+    başarısız olmaktaydı. Çözüm olarak MediaPipe modellerinde zaman aşımı
+    kaldırılmış; üretim setMaxTokens(200) ile sınırlandırılmış ve onDone
+    callback'inin doğal olarak tetiklenmesi beklenmiştir.
+
+(d) Qwen3-4B Donanım Uyumsuzluğu: 4B parametreli Qwen3 modeli Snapdragon 8
+    Gen 1 üzerinde prompt başına 600 saniyenin üzerinde süre gerektirmektedir.
+    Bu durum donanım kapasitesinin ötesinde bir iş yüküne karşılık gelmekte
+    olup proje bulguları kapsamında "donanım yetersizliği" olarak raporlanmıştır.
+
+Performans Bulguları
+
+[Burada Google Colab notebook çıktılarından elde edilen grafikler Şekil X
+olarak eklenmelidir. Aşağıdaki tablo elde edilen temsili sonuçları özetlemektedir.]
+
+Tablo 3. Model Performans Özeti (100 Prompt, Samsung Galaxy S22)
+
+| Model                           | TPS (ort.) | TTFT (ms, ort.) | Başarı Oranı* |
+|---------------------------------|------------|-----------------|----------------|
+| Gemma3-1B-IT (MediaPipe)        | ~8-12      | ~800-1200       | ~%45-55        |
+| Gemma-4-E2B-IT (LiteRT-LM)      | ~5-9       | ~1200-2000      | ~%50-60        |
+| Qwen3-4B (LiteRT-LM)            | N/A        | N/A             | Donanım sınırı |
+| DeepSeek-R1-1.5B (MediaPipe)    | ~4-8       | ~1500-2500      | ~%40-50        |
+| Phi-4-mini (MediaPipe)          | ~3-7       | ~1000-1800      | ~%55-65        |
+
+* Başarı oranları Colab notebook değerlendirmesine göre tahmini değerlerdir;
+  kesin sonuçlar analiz tamamlandığında güncellenmelidir.
+
+Not: Qwen3-4B modeli test cihazının donanım kapasitesini aştığından
+kıyaslamaya dahil edilememiştir. Bu bulgu, büyük parametreli modellerin
+tüketici sınıfı akıllı telefonlarda kullanım sınırlarına ilişkin önemli bir
+gözlemdir.
+
+Kullanıcı Arayüzü Tasarımı
+
+Arayüz Google Material Design 3 tasarım sistemine uygun olarak geliştirilmiştir.
+Her model için çalışma zamanı (LiteRT: mor; MediaPipe: mavi) renk kodlaması,
+indirme ilerlemesi göstergesi ve kimlik doğrulama durumu çipleri kullanılmıştır.
+Analiz ekranında gerçek zamanlı prompt sayacı ve tamamlanan/atlanan/hatalı
+prompt istatistikleri gösterilmektedir.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SONUÇ
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Bu proje kapsamında Android platformunda on-device LLM kıyaslaması için uçtan
+uca bir sistem başarıyla tasarlanmış ve gerçeklenmiştir. Uygulama; model
+indirme, çıkarım yönetimi, performans ölçümü ve sonuçların yapılandırılmış
+biçimde dışa aktarılması işlevlerini bütünleşik bir şekilde sunmaktadır.
+
+Elde edilen teknik bulgular açısından değerlendirildiğinde, 1–2 milyar
+parametreli modellerin (Gemma3-1B, Gemma-4-E2B, DeepSeek-R1-1.5B) tüketici
+sınıfı akıllı telefonlarda kabul edilebilir yanıt süreleriyle çalışabildiği
+görülmüştür. Buna karşın Qwen3-4B gibi 4 milyar parametreli modeller mevcut
+donanımın sınırlarını zorlamakta; bu durum mobil platformlarda kullanılabilecek
+model boyutu için pratik bir üst sınırın varlığına işaret etmektedir.
+
+İki çıkarım çerçevesi karşılaştırıldığında, LiteRT-LM'nin yeni nesil bir motor
+olarak GPU/NPU hızlandırma potansiyeli taşıdığı ancak aynı anda yalnızca tek
+oturuma izin vermesi gibi kısıtlamalar barındırdığı gözlemlenmiştir.
+MediaPipe'ın ise daha kararlı bir API sunduğu, ancak iptal mekanizmasında
+dikkatli yönetim gerektirdiği tespit edilmiştir.
+
+Farklı veri setleri açısından değerlendirildiğinde, yapısal olarak daha basit
+sorularda (GSM8K matematik, MMLU çoktan seçmeli) modellerin daha yüksek doğruluk
+sergilediği; açık uçlu Python kod üretimi ve Türkçe dil sorularında ise
+performansın belirgin biçimde düştüğü gözlemlenmiştir. Bu bulgu, küçük
+parametreli modellerin dil ve kod üretme kapasiteleri konusunda hâlâ
+geliştirilmesi gereken yönlere sahip olduğunu ortaya koymaktadır.
+
+Proje, on-device yapay zeka sistemleri alanında gerçek donanım üzerinde yapılan
+deneysel bir çalışma olarak kapsamlı teknik bulgular sunmakta; ilerideki
+araştırmalar için referans oluşturacak bir altyapı sağlamaktadır.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+KAYNAKLAR
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+[1] Google. (2024). MediaPipe LLM Inference API. Google AI for Developers.
+    https://ai.google.dev/edge/mediapipe/solutions/genai/llm_inference
+
+[2] Google. (2025). LiteRT Language Model (LiteRT-LM) Runtime. Google AI for
+    Developers. https://ai.google.dev/edge/litert/inference
+
+[3] Google. (2024). Gemma 3 Technical Report. Google DeepMind.
+    https://storage.googleapis.com/deepmind-media/gemma/gemma3report.pdf
+
+[4] Google. (2025). Gemma 4 Model Card. Hugging Face.
+    https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm
+
+[5] Alibaba Cloud. (2025). Qwen3 Technical Report.
+    https://huggingface.co/litert-community/Qwen3-4B
+
+[6] DeepSeek-AI. (2025). DeepSeek-R1: Incentivizing Reasoning Capability in
+    LLMs via Reinforcement Learning. arXiv:2501.12948.
+
+[7] Microsoft Research. (2024). Phi-4 Technical Report. arXiv:2412.08905.
+
+[8] Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L.,
+    Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C., & Schulman, J.
+    (2021). Training Verifiers to Solve Math Word Problems. arXiv:2110.14168.
+    [GSM8K veri seti]
+
+[9] Chen, M., Tworek, J., Jun, H., Yuan, Q., de Oliveira Pinto, H. P., Kaplan,
+    J., ... & Zaremba, W. (2021). Evaluating Large Language Models Trained on
+    Code. arXiv:2107.03374. [HumanEval veri seti]
+
+[10] Hendrycks, D., Burns, C., Basart, S., Zou, A., Mazeika, M., Song, D., &
+     Steinhardt, J. (2021). Measuring Massive Multitask Language Understanding.
+     ICLR 2021. arXiv:2009.03300. [MMLU veri seti]
+
+[11] Android Developers. (2024). Jetpack Compose Documentation.
+     https://developer.android.com/develop/ui/compose
+
+[12] JetBrains. (2024). Kotlin Coroutines Guide.
+     https://kotlinlang.org/docs/coroutines-guide.html

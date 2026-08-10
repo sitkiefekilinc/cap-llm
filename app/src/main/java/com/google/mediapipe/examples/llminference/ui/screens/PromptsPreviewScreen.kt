@@ -11,23 +11,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mediapipe.examples.llminference.data.BenchmarkSet
 import com.google.mediapipe.examples.llminference.data.PromptItem
 import com.google.mediapipe.examples.llminference.data.Prompts
 import com.google.mediapipe.examples.llminference.ui.theme.BrandBlue
 import com.google.mediapipe.examples.llminference.ui.theme.BrandOrange
 import com.google.mediapipe.examples.llminference.ui.theme.BrandPurple
+import com.google.mediapipe.examples.llminference.ui.theme.BrandTeal
 
 @Composable
 fun PromptsPreviewScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val allPrompts = remember { Prompts.items(context) }
     val grouped = remember { allPrompts.groupBy { it.dataset } }
-    val datasets = remember { listOf("gsm8k", "human_eval", "mmlu_stem", "tr_benchmark") }
+    val datasets = remember { BenchmarkSet.ids }
 
     Box(
         modifier = Modifier
@@ -84,22 +87,21 @@ fun PromptsPreviewScreen(onBack: () -> Unit) {
     }
 }
 
+/** One accent colour per benchmark set, shared by the prompt list and the model cards. */
+@Composable
+internal fun datasetColor(dataset: String): Color = when (dataset) {
+    BenchmarkSet.GSM8K.id        -> BrandBlue
+    BenchmarkSet.HUMAN_EVAL.id   -> BrandPurple
+    BenchmarkSet.MMLU_STEM.id    -> BrandOrange
+    BenchmarkSet.TR_BENCHMARK.id -> MaterialTheme.colorScheme.tertiary
+    BenchmarkSet.MEDICAL.id      -> BrandTeal
+    else                         -> MaterialTheme.colorScheme.primary
+}
+
 @Composable
 private fun DatasetSection(dataset: String, prompts: List<PromptItem>) {
-    val datasetColor = when (dataset) {
-        "gsm8k"        -> BrandBlue
-        "human_eval"   -> BrandPurple
-        "mmlu_stem"    -> BrandOrange
-        "tr_benchmark" -> MaterialTheme.colorScheme.tertiary
-        else           -> MaterialTheme.colorScheme.primary
-    }
-    val datasetLabel = when (dataset) {
-        "gsm8k"        -> "GSM8K – Math Reasoning"
-        "human_eval"   -> "HumanEval – Python Code"
-        "mmlu_stem"    -> "MMLU-STEM – Science/Tech"
-        "tr_benchmark" -> "TR Benchmark – Turkish"
-        else           -> dataset
-    }
+    val accent = datasetColor(dataset)
+    val datasetLabel = BenchmarkSet.labelOf(dataset)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -108,14 +110,14 @@ private fun DatasetSection(dataset: String, prompts: List<PromptItem>) {
         ) {
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = datasetColor.copy(alpha = 0.18f)
+                color = accent.copy(alpha = 0.18f)
             ) {
                 Text(
                     dataset.uppercase(),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Black,
-                    color = datasetColor
+                    color = accent
                 )
             }
             Text(
@@ -134,7 +136,7 @@ private fun DatasetSection(dataset: String, prompts: List<PromptItem>) {
         }
 
         prompts.forEachIndexed { i, prompt ->
-            PromptCard(index = i + 1, prompt = prompt, accentColor = datasetColor)
+            PromptCard(index = i + 1, prompt = prompt, accentColor = accent)
         }
     }
 }

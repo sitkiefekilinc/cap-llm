@@ -9,6 +9,7 @@ import com.google.mediapipe.examples.llminference.data.*
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.Runtime
+import com.google.mediapipe.examples.llminference.service.BenchmarkKeepAliveService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -70,101 +71,113 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
 
             val allResults = mutableMapOf<String, List<PromptResult>>()
 
-            models.forEachIndexed { modelIndex, model ->
-                _state.value = ComparisonState.RunningModel(
-                    modelName = model.name,
-                    modelIndex = modelIndex,
-                    totalModels = models.size,
-                    promptsDone = 0,
-                    totalPrompts = prompts.size
-                )
+            // A single prompt can take minutes on a heavy model. Without this, the
+            // screen locking or the task being swiped from Recents lets Android
+            // deprioritize this process; under memory pressure lmkd then kills it
+            // outright mid-run (observed with MedGemma). The foreground service
+            // exempts the process from that for the whole multi-model run.
+            BenchmarkKeepAliveService.start(context)
+            try {
+                models.forEachIndexed { modelIndex, model ->
+                    _state.value = ComparisonState.RunningModel(
+                        modelName = model.name,
+                        modelIndex = modelIndex,
+                        totalModels = models.size,
+                        promptsDone = 0,
+                        totalPrompts = prompts.size
+                    )
 
-                try {
-                    InferenceModel.model = model
-                    val exists = withContext(Dispatchers.IO) { InferenceModel.modelExists(context) }
-                    if (!exists) return@forEachIndexed
+                    try {
+                        InferenceModel.model = model
+                        val exists = withContext(Dispatchers.IO) { InferenceModel.modelExists(context) }
+                        if (!exists) return@forEachIndexed
 
-                    // In resume mode, figure out which cached answers to keep before
-                    // (re)creating the engine. A fully-complete model needs no work.
-                    val existing = if (resume) {
-                        val cached = withContext(Dispatchers.IO) {
-                            AnalysisHistoryStore.load(context, model.name)
-                        }
-                        if (cached.isNullOrEmpty()) emptyMap() else buildExistingMap(prompts, cached)
-                    } else emptyMap()
+                        // In resume mode, figure out which cached answers to keep before
+                        // (re)creating the engine. A fully-complete model needs no work.
+                        val existing = if (resume) {
+                            val cached = withContext(Dispatchers.IO) {
+                                AnalysisHistoryStore.load(context, model.name)
+                            }
+                            if (cached.isNullOrEmpty()) emptyMap() else buildExistingMap(prompts, cached)
+                        } else emptyMap()
 
-                    if (resume && existing.size == prompts.size) {
-                        // Nothing left to run for this model — reuse cached as-is.
-                        val cached = existing.entries.sortedBy { it.key }.map { it.value }
-                        allResults[model.name] = cached
-                        _state.value = ComparisonState.RunningModel(
-                            modelName = model.name,
-                            modelIndex = modelIndex,
-                            totalModels = models.size,
-                            promptsDone = prompts.size,
-                            totalPrompts = prompts.size
-                        )
-                        return@forEachIndexed
-                    }
-
-                    // Native model load has no internal timeout; a heavy model (Qwen3-4B)
-                    // can hang or exhaust memory at load. Bound it so one stuck model
-                    // becomes a skipped model instead of freezing the whole comparison.
-                    val loadJob = async(Dispatchers.IO) {
-                        InferenceModel.resetInstance(context)
-                    }
-                    val inferenceModel = withTimeoutOrNull(MODEL_LOAD_TIMEOUT_MS) { loadJob.await() }
-                        ?: run {
-                            loadJob.cancel()
-                            android.util.Log.w(
-                                "ComparisonViewModel",
-                                "Model ${model.name} load timed out after ${MODEL_LOAD_TIMEOUT_MS / 1000}s — skipping"
+                        if (resume && existing.size == prompts.size) {
+                            // Nothing left to run for this model — reuse cached as-is.
+                            val cached = existing.entries.sortedBy { it.key }.map { it.value }
+                            allResults[model.name] = cached
+                            _state.value = ComparisonState.RunningModel(
+                                modelName = model.name,
+                                modelIndex = modelIndex,
+                                totalModels = models.size,
+                                promptsDone = prompts.size,
+                                totalPrompts = prompts.size
                             )
                             return@forEachIndexed
                         }
 
-                    val promptResults = runPrompts(model, modelIndex, inferenceModel, prompts, existing)
-
-                    if (promptResults.isNotEmpty()) {
-                        allResults[model.name] = promptResults
-                        withContext(Dispatchers.IO) {
-                            AnalysisHistoryStore.save(context, model.name, promptResults)
+                        // Native model load has no internal timeout; a heavy model (Qwen3-4B)
+                        // can hang or exhaust memory at load. Bound it so one stuck model
+                        // becomes a skipped model instead of freezing the whole comparison.
+                        val loadJob = async(Dispatchers.IO) {
+                            InferenceModel.resetInstance(context)
                         }
-                    }
+                        val inferenceModel = withTimeoutOrNull(MODEL_LOAD_TIMEOUT_MS) { loadJob.await() }
+                            ?: run {
+                                loadJob.cancel()
+                                android.util.Log.w(
+                                    "ComparisonViewModel",
+                                    "Model ${model.name} load timed out after ${MODEL_LOAD_TIMEOUT_MS / 1000}s — skipping"
+                                )
+                                return@forEachIndexed
+                            }
 
-                } catch (_: Throwable) {
-                    // skip model
-                } finally {
-                    withContext(Dispatchers.IO) {
-                        InferenceModel.closeIfExists()
-                        System.gc()
+                        val promptResults = runPrompts(model, modelIndex, inferenceModel, prompts, existing)
+
+                        if (promptResults.isNotEmpty()) {
+                            allResults[model.name] = promptResults
+                            withContext(Dispatchers.IO) {
+                                AnalysisHistoryStore.save(context, model.name, promptResults)
+                            }
+                        }
+
+                    } catch (_: Throwable) {
+                        // skip model
+                    } finally {
+                        withContext(Dispatchers.IO) {
+                            InferenceModel.closeIfExists()
+                            System.gc()
+                        }
+                        delay(1500)
                     }
-                    delay(1500)
                 }
-            }
 
-            if (allResults.isEmpty()) {
-                _state.value = ComparisonState.Error("No model could be executed")
-                return@launch
-            }
+                if (allResults.isEmpty()) {
+                    _state.value = ComparisonState.Error("No model could be executed")
+                    return@launch
+                }
 
-            allResults.forEach { (name, res) -> PromptResultStore.results[name] = res }
-            exportAndFinish(allResults)
+                allResults.forEach { (name, res) -> PromptResultStore.results[name] = res }
+                exportAndFinish(allResults)
+            } finally {
+                BenchmarkKeepAliveService.stop(context)
+            }
         }
     }
 
     /**
-     * Builds the set of cached results to keep (by prompt index). A result is kept
-     * only if its output is usable. To preserve multi-turn context, if any member
-     * of a chain needs a re-run the whole chain is dropped so it runs from pos 1.
+     * Builds the set of cached results to keep (by prompt index). Cached answers
+     * are matched to the current prompts by content rather than list position, so
+     * they survive an edit to the bundled dataset. A result is kept only if its
+     * output is usable. To preserve multi-turn context, if any member of a chain
+     * needs a re-run the whole chain is dropped so it runs from pos 1.
      */
     private fun buildExistingMap(
         prompts: List<PromptItem>,
         cached: List<PromptResult>
     ): Map<Int, PromptResult> {
+        val aligned = AnalysisHistoryStore.alignToPrompts(prompts, cached)
         val keep = HashMap<Int, PromptResult>()
-        prompts.forEachIndexed { i, _ ->
-            val c = cached.getOrNull(i)
+        aligned.forEachIndexed { i, c ->
             if (c != null && !AnalysisHistoryStore.isIncompleteOutput(c.output)) keep[i] = c
         }
         val chainsToRerun = prompts.filterIndexed { i, _ -> i !in keep }
@@ -197,11 +210,11 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
         // native memory growth, which otherwise accumulates across prompts until
         // generation hangs mid-run. `active` always points at the current engine.
         var active = inferenceModel
-        // Indices that previously HARD-crashed the process (native SIGSEGV/OOM).
+        // Prompts that previously HARD-crashed the process (native SIGSEGV/OOM).
         // Re-running them crashes at the same point, so they are skipped outright.
         val crashed = withContext(Dispatchers.IO) {
             AnalysisHistoryStore.promoteCheckpointToCrashed(context, model.name)
-            AnalysisHistoryStore.crashedIndices(context, model.name)
+            AnalysisHistoryStore.crashedKeys(context, model.name)
         }
 
         suspend fun reloadEngine(): Boolean = withContext(Dispatchers.IO) {
@@ -234,7 +247,8 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
 
             // Prompt known to hard-crash the native runtime — skip permanently so
             // resume can get past it instead of crashing at the same point again.
-            if (promptIndex in crashed) {
+            val promptKey = AnalysisHistoryStore.keyOf(promptItem)
+            if (promptKey in crashed) {
                 android.util.Log.w("ComparisonViewModel", "Skipping prompt ${promptIndex + 1} for ${model.name} — previously crashed natively")
                 promptResults.add(PromptResult(promptItem, "[CRASH]", emptyBench))
                 return@forEachIndexed
@@ -259,11 +273,13 @@ class ComparisonViewModel(private val context: Context) : ViewModel() {
                 // survives and the next launch promotes the index to [CRASH].
                 withContext(Dispatchers.IO) {
                     AnalysisHistoryStore.save(context, model.name, promptResults.toList())
-                    AnalysisHistoryStore.writeCheckpoint(context, model.name, promptIndex)
+                    AnalysisHistoryStore.writeCheckpoint(context, model.name, promptKey)
                 }
                 // Both runtimes are bounded by a timeout so a hung native call
                 // becomes a recoverable [ERROR] instead of freezing the whole run.
-                val timeoutMs = if (model.runtime == Runtime.LITERT_LM) 600_000L else 300_000L
+                // Heavier models can override the default via Model.timeoutMs.
+                val timeoutMs = model.timeoutMs
+                    ?: if (model.runtime == Runtime.LITERT_LM) 600_000L else 300_000L
                 val (output, benchmark) = withTimeout(timeoutMs) {
                     withContext(Dispatchers.IO) {
                         active.generateResponseWithAnswerSuspend(promptItem.prompt, context)

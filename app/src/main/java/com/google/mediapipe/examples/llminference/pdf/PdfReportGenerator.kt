@@ -12,6 +12,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import com.google.mediapipe.examples.llminference.data.BenchmarkSet
 import com.google.mediapipe.examples.llminference.data.ClaudeAnalysisResult
 import com.google.mediapipe.examples.llminference.data.PromptResult
 import java.text.SimpleDateFormat
@@ -173,7 +174,7 @@ class PdfReportGenerator(private val context: Context) {
                 perModel.mapValues { it.value.map { p -> p.benchmark.ramUsageDeltaMb.toDouble() }.average() }, false))
             add(Triple("Battery (%)",
                 perModel.mapValues { it.value.sumOf { p -> p.benchmark.batteryDrop.toDouble() } }, false))
-            listOf("gsm8k", "human_eval", "mmlu_stem").forEach { ds ->
+            BenchmarkSet.scorableIds.forEach { ds ->
                 add(Triple("$ds (%)",
                     perModel.mapValues { (_, list) ->
                         val filtered = list.filter { it.promptItem.dataset == ds && it.promptItem.expected != null }

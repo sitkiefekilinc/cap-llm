@@ -14,6 +14,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Wifi
@@ -30,8 +32,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.mediapipe.examples.llminference.activities.LoginActivity
+import com.google.mediapipe.examples.llminference.data.AnalysisHistoryStore
+import com.google.mediapipe.examples.llminference.data.BenchmarkSet
 import com.google.mediapipe.examples.llminference.data.HuggingFaceAuth
+import com.google.mediapipe.examples.llminference.data.PromptItem
+import com.google.mediapipe.examples.llminference.data.PromptResult
 import com.google.mediapipe.examples.llminference.data.PromptResultStore
+import com.google.mediapipe.examples.llminference.data.Prompts
 import com.google.mediapipe.examples.llminference.logic.InferenceModel
 import com.google.mediapipe.examples.llminference.logic.Model
 import com.google.mediapipe.examples.llminference.logic.ModelDownloadManager
@@ -41,6 +48,8 @@ import com.google.mediapipe.examples.llminference.ui.components.CapLlmsLogo
 import com.google.mediapipe.examples.llminference.ui.theme.BrandBlue
 import com.google.mediapipe.examples.llminference.ui.theme.BrandOrange
 import com.google.mediapipe.examples.llminference.ui.theme.BrandPurple
+import com.google.mediapipe.examples.llminference.viewmodel.AnalysisTarget
+import com.google.mediapipe.examples.llminference.viewmodel.JudgeTarget
 
 @Composable
 internal fun SelectionRoute(
@@ -48,12 +57,19 @@ internal fun SelectionRoute(
     onNavigateToAnalysis: () -> Unit = {},
     onNavigateToComparison: () -> Unit = {},
     onNavigateToPrompts: () -> Unit = {},
-    onNavigateToDialogues: (String) -> Unit = {}
+    onNavigateToDialogues: (String) -> Unit = {},
+    onNavigateToJudge: () -> Unit = {},
+    onNavigateToApiKey: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isLoggedIn by HuggingFaceAuth.isLoggedIn.collectAsState()
     val downloadStates by ModelDownloadManager.states.collectAsState()
     val serverRunning by ResultHttpServer.running.collectAsState()
+    val prompts = remember { Prompts.items(context) }
+    // Prompt counts per set, used to render each model's per-set progress.
+    val setSizes = remember(prompts) {
+        BenchmarkSet.entries.associate { set -> set.id to prompts.count { it.dataset == set.id } }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -116,10 +132,14 @@ internal fun SelectionRoute(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        "${Model.entries.size} on-device models",
+                        "${Model.entries.size} on-device models  •  ${prompts.size} prompts " +
+                            "in ${BenchmarkSet.entries.size} sets",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                TextButton(onClick = onNavigateToApiKey) {
+                    Text("API Key", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -129,6 +149,7 @@ internal fun SelectionRoute(
             val isDownloaded = ModelDownloadManager.isFullyDownloaded(context, model.name)
             val downloadState = downloadStates[model.name] ?: ModelDownloadManager.State.Idle
             var showAuthDialog by remember { mutableStateOf(false) }
+            var setsExpanded by remember { mutableStateOf(false) }
 
             if (showAuthDialog) {
                 AlertDialog(
@@ -258,28 +279,72 @@ internal fun SelectionRoute(
                             ) { Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
 
                             Button(
-                                onClick = { InferenceModel.model = model; onNavigateToAnalysis() },
+                                onClick = {
+                                    InferenceModel.model = model
+                                    AnalysisTarget.dataset = null
+                                    onNavigateToAnalysis()
+                                },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(50),
                                 contentPadding = PaddingValues(vertical = 11.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-                            ) { Text("Analyze", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+                            ) { Text("Run All", fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
                         }
 
+                        // Per-set benchmark runs. Each set is 20 prompts, so a
+                        // model can be benchmarked in short passes instead of one
+                        // long run that has to survive 100 generations in a row.
+                        BenchmarkSetRunner(
+                            prompts = prompts,
+                            modelResults = PromptResultStore.results[model.name],
+                            setSizes = setSizes,
+                            expanded = setsExpanded,
+                            onToggle = { setsExpanded = !setsExpanded },
+                            onRunSet = { datasetId ->
+                                InferenceModel.model = model
+                                AnalysisTarget.dataset = datasetId
+                                onNavigateToAnalysis()
+                            }
+                        )
+
                         if (PromptResultStore.results.containsKey(model.name)) {
-                            OutlinedButton(
-                                onClick = { onNavigateToDialogues(model.name) },
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(50),
-                                contentPadding = PaddingValues(vertical = 9.dp),
-                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f))
-                            ) {
-                                Text(
-                                    "View Dialogues",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = accentColor
-                                )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onNavigateToDialogues(model.name) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(vertical = 9.dp),
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        "Dialogues",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accentColor
+                                    )
+                                }
+
+                                // Re-scores the answers already on disk with the
+                                // judge model — no prompts are run again.
+                                Button(
+                                    onClick = {
+                                        JudgeTarget.modelName = model.name
+                                        onNavigateToJudge()
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(vertical = 9.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accentColor.copy(alpha = 0.16f),
+                                        contentColor = accentColor
+                                    )
+                                ) {
+                                    Text(
+                                        "Analyze Results",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
@@ -338,6 +403,24 @@ internal fun SelectionRoute(
                 }
 
                 OutlinedButton(
+                    onClick = {
+                        JudgeTarget.modelName = null
+                        onNavigateToJudge()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(50),
+                    enabled = PromptResultStore.results.isNotEmpty(),
+                    border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        "Analyze Saved Results (All Models)",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = BrandBlue
+                    )
+                }
+
+                OutlinedButton(
                     onClick = onNavigateToPrompts,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(50),
@@ -352,6 +435,122 @@ internal fun SelectionRoute(
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+/**
+ * Collapsible per-set benchmark launcher shown on every model card.
+ *
+ * Each row is one of the five 20-prompt sets with a "answered / total" count for
+ * this model, so an interrupted suite can be finished a set at a time. Running a
+ * set leaves the other four sets' saved answers untouched.
+ */
+@Composable
+private fun BenchmarkSetRunner(
+    prompts: List<PromptItem>,
+    modelResults: List<PromptResult>?,
+    setSizes: Map<String, Int>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onRunSet: (String) -> Unit
+) {
+    // Counted against the *current* prompt list rather than the raw cache, so a
+    // history file written before a dataset change can never report more answers
+    // than the set actually has.
+    val answered: Map<String, Int> = remember(modelResults, prompts) {
+        val aligned = AnalysisHistoryStore.alignToPrompts(prompts, modelResults)
+        BenchmarkSet.entries.associate { set ->
+            set.id to prompts.indices.count { i ->
+                prompts[i].dataset == set.id &&
+                    aligned[i]?.let { !AnalysisHistoryStore.isIncompleteOutput(it.output) } == true
+            }
+        }
+    }
+    val totalDone = answered.values.sum()
+    val totalAll = setSizes.values.sum()
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(
+            onClick = onToggle,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Benchmark sets",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "$totalDone/$totalAll",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (expanded) {
+            BenchmarkSet.entries.forEach { set ->
+                val total = setSizes[set.id] ?: 0
+                if (total == 0) return@forEach
+                val done = answered[set.id] ?: 0
+                val color = datasetColor(set.id)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            set.shortLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            if (done == total) "complete" else "$done of $total answered",
+                            fontSize = 10.sp,
+                            color = if (done == total) color
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onRunSet(set.id) },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        border = BorderStroke(1.dp, color.copy(alpha = 0.5f)),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            if (done == 0) "Run" else "Re-run",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = color
+                        )
+                    }
+                }
+            }
         }
     }
 }

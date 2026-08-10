@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.mediapipe.examples.llminference.data.BenchmarkSet
 import com.google.mediapipe.examples.llminference.data.PromptResult
 
 /**
@@ -103,7 +104,7 @@ private fun WinMatrixTable(data: Map<String, List<PromptResult>>, models: List<S
         data.mapValues { (_, r) -> r.sumOf { it.benchmark.batteryDrop.toDouble() } },
         { "%.1f".format(it) }
     )
-    listOf("gsm8k", "human_eval", "mmlu_stem").forEach { ds ->
+    BenchmarkSet.scorableIds.forEach { ds ->
         val accs = data.mapValues { (_, r) ->
             val filtered = r.filter { it.promptItem.dataset == ds && it.promptItem.expected != null }
             if (filtered.isEmpty()) 0.0
@@ -275,7 +276,7 @@ private fun DatasetGroupedBar(
     models: List<String>,
     colors: List<Color>
 ) {
-    val datasets = listOf("gsm8k", "human_eval", "mmlu_stem")
+    val datasets = BenchmarkSet.scorableIds
     val grid: Map<String, Map<String, Float>> = models.associateWith { name ->
         datasets.associateWith { ds ->
             val r = data[name]!!.filter {

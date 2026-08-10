@@ -9,6 +9,7 @@ val BrandBlueLight  = Color(0xFF5E9BFF)
 val BrandPurple     = Color(0xFFA06BFF)
 val BrandOrange     = Color(0xFFFF8B3D)
 val BrandLime       = Color(0xFFBAFF47)
+val BrandTeal       = Color(0xFF17BFA6)
 
 val Purple80     = BrandPurple
 val PurpleGrey80 = Color(0xFFB0BDD6)

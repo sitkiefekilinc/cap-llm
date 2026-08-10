@@ -7,11 +7,12 @@ import org.json.JSONArray
 /**
  * Loads benchmark prompts from a single bundled JSON file under assets/datasets/.
  *
- * Previously the prompts were split across four per-dataset files (gsm8k,
- * human_eval, mmlu_stem, tr_benchmark) and concatenated at load time, with a
- * global id re-assigned during the merge. They are now maintained as one ordered
- * file (`dataset.json`) that already carries a global `id` plus the
- * `dataset`/`subcategory`/chain metadata, so no re-indexing is needed.
+ * Previously the prompts were split across per-dataset files and concatenated at
+ * load time, with a global id re-assigned during the merge. They are now
+ * maintained as one ordered file (`dataset.json`) that already carries a global
+ * `id` plus the `dataset`/`subcategory`/chain metadata, so no re-indexing is
+ * needed. The file holds 100 prompts: 20 from each of the five sets in
+ * [BenchmarkSet], in that order.
  *
  * The list is parsed once and cached for the lifetime of the process.
  */
