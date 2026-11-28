@@ -1,15 +1,32 @@
+# Android / Gradle / IDE
 *.iml
-.gradle
-/local.properties
+.gradle/
+/build/
+app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
+.vscode/
+.claude/
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
+Thumbs.db
+
+# Python caches
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local paper drafts, raw run exports, and temporary backups
+makale/
+jsons/
+analysis_history_backup/
+rapor_icerik.txt
+*.tmp
