@@ -91,6 +91,7 @@ dependencies {
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.10.2")
 
     implementation("com.squareup.okhttp3:okhttp:4.9.3")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
     implementation("net.openid:appauth:0.11.1") // Add AppAuth for OAuth support
     implementation("androidx.security:security-crypto:1.0.0")
     implementation("androidx.room:room-runtime-android:2.8.4")

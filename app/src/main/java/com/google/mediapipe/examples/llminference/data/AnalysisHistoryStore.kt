@@ -31,6 +31,109 @@ object AnalysisHistoryStore {
     fun has(context: Context, modelName: String): Boolean =
         fileFor(context, modelName).exists()
 
+    // ── Prompt identity ───────────────────────────────────────────────────────
+    // A saved history file is a positional list, but the bundled dataset changes
+    // over time (sets resized, the `medical` set added). Matching a cached answer
+    // to a prompt by list index therefore pairs answers with the wrong questions
+    // as soon as the dataset shifts. Everything that has to line the two up goes
+    // through [keyOf], which identifies a prompt by its content instead.
+
+    fun keyOf(item: PromptItem): String = "${item.dataset}|${item.prompt.trim()}"
+
+    /**
+     * Lines a saved history file up with the current prompt list by content.
+     * Returns one slot per entry of [prompts]; a slot is null when the cache has
+     * no answer for that prompt (never run, or the prompt is new).
+     *
+     * Duplicate prompt texts within a dataset are consumed in order, so repeated
+     * turns of a chain still map one-to-one.
+     */
+    fun alignToPrompts(
+        prompts: List<PromptItem>,
+        cached: List<PromptResult>?
+    ): List<PromptResult?> {
+        if (cached.isNullOrEmpty()) return List(prompts.size) { null }
+        val byKey = HashMap<String, ArrayDeque<PromptResult>>()
+        cached.forEach { r ->
+            byKey.getOrPut(keyOf(r.promptItem)) { ArrayDeque() }.addLast(r)
+        }
+        return prompts.map { byKey[keyOf(it)]?.removeFirstOrNull() }
+    }
+
+    /**
+     * True if an output represents a prompt that did not produce a usable answer
+     * — blank, errored, or skipped — and therefore should be re-run when the user
+     * resumes an interrupted analysis. Successful outputs are kept as-is.
+     *
+     * `[CRASH]` is deliberately NOT incomplete: it marks a prompt that hard-crashed
+     * the native runtime (process killed, no catchable exception). Re-running it
+     * would crash again at the exact same point, so we keep the marker and skip it.
+     */
+    fun isIncompleteOutput(output: String): Boolean {
+        val o = output.trim()
+        return o.isEmpty() || o == "[ERROR]" || o == "[SKIP]" || o == "[PENDING]"
+    }
+
+    // ── Crash checkpointing ───────────────────────────────────────────────────
+    // A native crash (SIGSEGV/SIGABRT/OOM inside LiteRT or MediaPipe) kills the
+    // whole process — it cannot be caught by try/catch or withTimeout. Without
+    // protection, resuming re-runs the same prompt and crashes at the identical
+    // point forever. So before each inference we persist "attempting prompt K";
+    // if the app comes back up with that marker still present, prompt K is the
+    // culprit and is promoted to a permanent skip list.
+    //
+    // The marker is a [keyOf] prompt key rather than a list index: an index would
+    // start pointing at an unrelated prompt the moment the dataset is edited, and
+    // would silently skip a healthy prompt while re-crashing on the real culprit.
+
+    private fun checkpointFile(context: Context, modelName: String): File {
+        val dir = File(context.filesDir, DIR).also { it.mkdirs() }
+        return File(dir, "${sanitize(modelName)}.ckpt")
+    }
+
+    private fun crashedFile(context: Context, modelName: String): File {
+        val dir = File(context.filesDir, DIR).also { it.mkdirs() }
+        return File(dir, "${sanitize(modelName)}.crashed2")
+    }
+
+    /** Records that inference for [key] is about to start (call right before). */
+    fun writeCheckpoint(context: Context, modelName: String, key: String) {
+        runCatching { checkpointFile(context, modelName).writeText(key) }
+    }
+
+    /** Clears the checkpoint after inference returns or throws a catchable error. */
+    fun clearCheckpoint(context: Context, modelName: String) {
+        runCatching { checkpointFile(context, modelName).delete() }
+    }
+
+    /**
+     * If a checkpoint survived (i.e. the previous attempt crashed the process),
+     * move that prompt into the permanent crashed set and clear the checkpoint.
+     * Call once before starting/resuming a run.
+     */
+    fun promoteCheckpointToCrashed(context: Context, modelName: String) {
+        val ckpt = checkpointFile(context, modelName)
+        if (!ckpt.exists()) return
+        val key = runCatching { ckpt.readText().trim() }.getOrNull()
+        if (!key.isNullOrEmpty()) {
+            val set = crashedKeys(context, modelName).toMutableSet()
+            set.add(key)
+            runCatching { crashedFile(context, modelName).writeText(JSONArray(set.toList()).toString()) }
+            Log.w(TAG, "A prompt crashed $modelName natively — added to permanent skip list")
+        }
+        runCatching { ckpt.delete() }
+    }
+
+    /** Set of prompt keys that previously hard-crashed and must be skipped. */
+    fun crashedKeys(context: Context, modelName: String): Set<String> {
+        val f = crashedFile(context, modelName)
+        if (!f.exists()) return emptySet()
+        return runCatching {
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { arr.getString(it) }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
     fun save(context: Context, modelName: String, results: List<PromptResult>) {
         try {
             val arr = JSONArray()
